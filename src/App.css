@@ -395,6 +395,10 @@ main > nav {
   cursor: grab;
   touch-action: none;
 }
+:root[data-windows] .floatingIcon {
+  background: #8759ef;
+  border-radius: 0;
+}
 .floatingIcon:active {
   cursor: grabbing;
 }

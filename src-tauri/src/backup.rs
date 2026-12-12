@@ -55,6 +55,15 @@ fn reveal(path: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
     Err("無法開啟資料夾".into())
 }
 
@@ -144,7 +153,7 @@ pub async fn backup_library(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn choose_folder(importing: bool) -> Option<PathBuf> {
+pub(crate) fn choose_folder(_app: &tauri::AppHandle, importing: bool) -> Option<PathBuf> {
     use std::ffi::{CStr, c_char};
     use std::os::unix::ffi::OsStrExt;
     unsafe extern "C" {
@@ -163,15 +172,18 @@ pub(crate) fn choose_folder(importing: bool) -> Option<PathBuf> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn choose_folder(importing: bool) -> Option<PathBuf> {
+#[cfg(windows)]
+pub(crate) use crate::windows::choose_folder;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) fn choose_folder(_app: &tauri::AppHandle, importing: bool) -> Option<PathBuf> {
     None
 }
 
 #[tauri::command]
 pub async fn restore_library(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(source) = choose_folder(false) else {
+        let Some(source) = choose_folder(&app, false) else {
             return Ok(None);
         };
         let downloads = app.path().download_dir().map_err(|e| e.to_string())?;

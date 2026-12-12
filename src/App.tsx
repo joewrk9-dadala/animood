@@ -37,6 +37,10 @@ import Manager from "./Manager";
 import { useLibraryList } from "./useLibraryList";
 
 const panel = isTauri() ? getCurrentWindow() : null;
+const windows = !!panel && navigator.userAgent.includes("Windows");
+document.documentElement.toggleAttribute("data-windows", windows);
+const hideLabel = windows ? "縮到系統匣" : "隱藏面板";
+const pasteKey = windows ? "Ctrl+V" : "⌘ V";
 const tabs = [
   ["全部", Layers],
   ["最近", Clock3],
@@ -261,13 +265,13 @@ export default function App() {
     try {
       if (panel) {
         const change = await invoke<number>("copy_sticker", { id: item.id });
-        if (!direct) notify("已複製貼圖，請按 ⌘ V 貼上");
+        if (!direct) notify(`已複製貼圖，請按 ${pasteKey} 貼上`);
         else {
           const result = await invoke<number>("paste_original", {
             change,
           }).catch(() => 3);
           if (result === 1) setAllowed(false);
-          notify(pasteMessage(result));
+          notify(pasteMessage(result, pasteKey));
         }
       } else {
         const link = document.createElement("a");
@@ -403,10 +407,12 @@ export default function App() {
               <Minus size={18} />
             </button>
             <button
-              title="隱藏面板"
-              aria-label="隱藏面板"
+              title={hideLabel}
+              aria-label={hideLabel}
               disabled={busy}
-              onClick={() => panel.hide()}
+              onClick={() =>
+                invoke("hide_panel").catch((err) => notify(String(err)))
+              }
             >
               <X size={19} />
             </button>
@@ -566,9 +572,11 @@ export default function App() {
           (!panel ? (
             "網頁預覽 · 點選下載原檔"
           ) : !direct ? (
-            "點選複製貼圖，再按 ⌘ V 貼上"
+            `點選複製貼圖，再按 ${pasteKey} 貼上`
           ) : allowed ? (
             "點選貼回原輸入框 · 會覆寫剪貼簿"
+          ) : windows ? (
+            "目前僅複製，請按 Ctrl+V 貼上"
           ) : (
             <>
               目前僅複製
@@ -580,7 +588,7 @@ export default function App() {
               </button>
             </>
           ))}
-        {panel && !notice && <kbd>⌥ S</kbd>}
+        {panel && !notice && <kbd>{windows ? "Alt+S" : "⌥ S"}</kbd>}
       </footer>
     </main>
   );

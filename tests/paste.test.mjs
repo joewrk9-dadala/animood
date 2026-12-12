@@ -13,3 +13,12 @@ test("剪貼簿後來被改寫時不引導使用者貼上其他內容", () => {
 test("送出貼上指令後不聲稱目標已收到附件", () => {
   assert.match(pasteMessage(5), /已要求貼上/);
 });
+
+test("Windows 插入失敗或已要求貼上時顯示 Ctrl+V，剪貼簿改變時除外", () => {
+  for (const code of [2, 3, 5, 6, 7]) {
+    const message = pasteMessage(code, "Ctrl+V");
+    assert.match(message, /Ctrl\+V/);
+    assert.doesNotMatch(message, /⌘/);
+  }
+  assert.doesNotMatch(pasteMessage(4, "Ctrl+V"), /Ctrl\+V/);
+});

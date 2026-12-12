@@ -173,7 +173,7 @@ fn import(root: &Path, inputs: &[PathBuf]) -> Result<Report> {
 #[tauri::command]
 pub async fn import_packs(app: tauri::AppHandle) -> std::result::Result<Option<Report>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(folder) = backup::choose_folder(true) else {
+        let Some(folder) = backup::choose_folder(&app, true) else {
             return Ok(None);
         };
         import(&library::root(&app)?, &[folder])

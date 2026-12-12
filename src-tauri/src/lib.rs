@@ -2,6 +2,8 @@ mod backup;
 mod batch;
 mod convert;
 mod library;
+#[cfg(windows)]
+mod windows;
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -31,7 +33,7 @@ fn write_file_url(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn copy_url(_: &std::path::Path) -> Result<isize, String> {
     Err("目前僅支援 macOS".into())
 }
@@ -50,6 +52,9 @@ fn copy_sticker(app: tauri::AppHandle, id: String) -> Result<isize, String> {
     if !path.is_file() {
         return Err("貼圖原檔遺失".into());
     }
+    #[cfg(windows)]
+    return windows::copy(&app, &path);
+    #[cfg(not(windows))]
     copy_url(&path)
 }
 
@@ -70,22 +75,37 @@ fn configure_paste(enabled: bool, prompt: bool) -> bool {
         am_enable(enabled as i32);
         am_access(prompt as i32) != 0
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
+        let _ = prompt;
+        windows::configure(enabled)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (enabled, prompt);
         false
     }
 }
 
 #[tauri::command]
-async fn paste_original(change: isize) -> i32 {
+async fn paste_original(app: tauri::AppHandle, change: isize) -> i32 {
+    #[cfg(not(windows))]
+    let _ = app;
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || windows::paste(&app, change))
+            .await
+            .unwrap_or(3)
+    }
     #[cfg(target_os = "macos")]
     {
         tauri::async_runtime::spawn_blocking(move || unsafe { am_paste(change) })
             .await
             .unwrap_or(3)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = change;
         3
     }
 }
@@ -97,6 +117,8 @@ fn set_appearance(window: tauri::WebviewWindow, transparency: u8) -> Result<(), 
         let handle = window.ns_window().map_err(|e| e.to_string())?;
         unsafe { am_appearance(handle, transparency) };
     }
+    #[cfg(windows)]
+    windows::appearance(&window, transparency)?;
     Ok(())
 }
 
@@ -107,7 +129,17 @@ fn set_compact(window: tauri::WebviewWindow, compact: bool) -> Result<(), String
         let handle = window.ns_window().map_err(|e| e.to_string())?;
         unsafe { am_compact(handle, compact as i32) };
     }
+    #[cfg(windows)]
+    windows::compact(&window, compact).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+fn hide_panel(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    return windows::hide_to_tray(&window);
+    #[cfg(not(windows))]
+    window.hide().map_err(|e| e.to_string())
 }
 
 fn show_picker(app: &tauri::AppHandle) {
@@ -135,6 +167,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            #[cfg(windows)]
+            windows::install(app.handle());
             let toggle = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
             let registered = app.global_shortcut().on_shortcut(toggle, |app, _, event| {
                 if event.state() != ShortcutState::Pressed {
@@ -156,6 +190,8 @@ pub fn run() {
                         unsafe {
                             am_capture();
                         }
+                        #[cfg(windows)]
+                        windows::capture();
                         show_picker(app);
                     }
                 }
@@ -166,6 +202,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            hide_panel,
             set_compact,
             set_appearance,
             copy_sticker,
@@ -184,6 +221,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Animood failed to start")
         .run(|app, event| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 show_picker(app);
