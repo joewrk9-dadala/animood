@@ -3,8 +3,10 @@ use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "macos")]
-fn copy_url(path: &std::path::Path) -> Result<(), String> {
-    write_file_url(&objc2_app_kit::NSPasteboard::generalPasteboard(), path)
+fn copy_url(path: &std::path::Path) -> Result<isize, String> {
+    let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+    write_file_url(&board, path)?;
+    Ok(board.changeCount())
 }
 
 #[cfg(target_os = "macos")]
@@ -27,12 +29,12 @@ fn write_file_url(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn copy_url(_: &std::path::Path) -> Result<(), String> {
+fn copy_url(_: &std::path::Path) -> Result<isize, String> {
     Err("目前僅支援 macOS".into())
 }
 
 #[tauri::command]
-fn copy_png(app: tauri::AppHandle, id: String) -> Result<(), String> {
+fn copy_png(app: tauri::AppHandle, id: String) -> Result<isize, String> {
     if let Some(index) = id
         .strip_prefix("sample-")
         .and_then(|s| s.parse::<usize>().ok())
@@ -65,6 +67,41 @@ fn copy_png(app: tauri::AppHandle, id: String) -> Result<(), String> {
     copy_url(&path)
 }
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn am_capture();
+    fn am_enable(on: i32);
+    fn am_access(prompt: i32) -> i32;
+    fn am_paste(change: isize) -> i32;
+}
+
+#[tauri::command]
+fn configure_paste(enabled: bool, prompt: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        am_enable(enabled as i32);
+        am_access(prompt as i32) != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+async fn paste_original(change: isize) -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || unsafe { am_paste(change) })
+            .await
+            .unwrap_or(3)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        3
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -78,6 +115,10 @@ pub fn run() {
                     if panel.is_visible().unwrap_or(false) && panel.is_focused().unwrap_or(false) {
                         let _ = panel.hide();
                     } else {
+                        #[cfg(target_os = "macos")]
+                        unsafe {
+                            am_capture();
+                        }
                         let _ = panel.show();
                         let _ = panel.set_focus();
                     }
@@ -90,6 +131,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             copy_png,
+            configure_paste,
+            paste_original,
             library::import_png,
             library::save_stickers,
             library::list_stickers

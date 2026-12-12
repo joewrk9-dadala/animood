@@ -282,3 +282,14 @@ dialog .add {
 small {
   color: #79738a;
 }
+.mode,
+.grant {
+  font-size: 12px;
+  gap: 5px;
+  padding: 0 9px;
+}
+.grant {
+  color: #653ed6;
+  background: #eee9ff;
+  height: 26px;
+}

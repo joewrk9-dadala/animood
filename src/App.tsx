@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Zap,
   Clock3,
   Heart,
   Pin,
@@ -22,6 +23,7 @@ import {
   importPng,
   type Sticker,
 } from "./library";
+import { pasteMessage } from "./paste.ts";
 import "./App.css";
 
 const panel = isTauri() ? getCurrentWindow() : null;
@@ -50,8 +52,24 @@ export default function App() {
   const [pinned, pin] = useStored("pin", true);
   const [favorites, favorite] = useStored<string[]>("stars", []);
   const [recent, remember] = useStored<string[]>("recent", []);
+  const [direct, setDirect] = useStored("directPaste", true);
+  const [allowed, setAllowed] = useState(false);
   const [notice, notify] = useState("");
   const [busy, setBusy] = useState(false);
+  async function configure(enabled: boolean, prompt = false) {
+    if (!panel) return;
+    try {
+      setAllowed(await invoke<boolean>("configure_paste", { enabled, prompt }));
+    } catch {
+      setAllowed(false);
+    }
+  }
+  useEffect(() => {
+    const check = () => void configure(direct);
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [direct]);
   const file = useRef<HTMLInputElement>(null);
   const [revision, refresh] = useState(0);
   useEffect(() => {
@@ -73,7 +91,7 @@ export default function App() {
   }, [revision]);
   useEffect(() => {
     if (notice) {
-      const timer = setTimeout(() => notify(""), 3200);
+      const timer = setTimeout(() => notify(""), 5000);
       return () => clearTimeout(timer);
     }
   }, [notice]);
@@ -122,8 +140,15 @@ export default function App() {
     setBusy(true);
     try {
       if (panel) {
-        await invoke("copy_png", { id: item.id });
-        notify("已複製原檔，請切回聊天室按 ⌘ V");
+        const change = await invoke<number>("copy_png", { id: item.id });
+        if (!direct) notify("已複製原檔，請按 ⌘ V 貼上");
+        else {
+          const result = await invoke<number>("paste_original", {
+            change,
+          }).catch(() => 3);
+          if (result === 1) setAllowed(false);
+          notify(pasteMessage(result));
+        }
       } else {
         const link = document.createElement("a");
         link.href = item.src;
@@ -169,6 +194,19 @@ export default function App() {
         <strong>Animood</strong>
         {panel && (
           <>
+            <button
+              className={direct ? "active mode" : "mode"}
+              disabled={busy}
+              title={direct ? "切換為僅複製" : "直接插入會覆寫剪貼簿並嘗試貼上"}
+              aria-pressed={direct}
+              onClick={() => {
+                notify("");
+                setDirect(!direct);
+              }}
+            >
+              {direct ? <Zap size={14} /> : <Copy size={14} />}
+              {direct ? "直接插入" : "僅複製"}
+            </button>
             <button
               className={pinned ? "active" : ""}
               title={pinned ? "取消置頂" : "保持置頂"}
@@ -302,10 +340,32 @@ export default function App() {
         )}
       </article>
       <footer role="status">
-        {notice?.startsWith("已") ? <Check size={15} /> : <Copy size={15} />}
+        {notice?.startsWith("已") ? (
+          <Check size={15} />
+        ) : direct && panel ? (
+          <Zap size={15} />
+        ) : (
+          <Copy size={15} />
+        )}
         {notice ||
-          (panel ? "點選複製原檔，再按 ⌘ V 貼上" : "網頁預覽 · 點選下載原檔")}
-        {panel && <kbd>⌥ S</kbd>}
+          (!panel ? (
+            "網頁預覽 · 點選下載原檔"
+          ) : !direct ? (
+            "點選複製原檔，再按 ⌘ V 貼上"
+          ) : allowed ? (
+            "點選貼回原輸入框 · 會覆寫剪貼簿"
+          ) : (
+            <>
+              目前僅複製
+              <button
+                className="grant"
+                onClick={() => void configure(true, true)}
+              >
+                啟用輔助使用
+              </button>
+            </>
+          ))}
+        {panel && !notice && <kbd>⌥ S</kbd>}
       </footer>
     </main>
   );

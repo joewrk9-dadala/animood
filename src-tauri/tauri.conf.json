@@ -21,6 +21,7 @@
         "alwaysOnTop": true,
         "center": true,
         "decorations": false,
+        "acceptFirstMouse": true,
         "dragDropEnabled": false
       }
     ],
