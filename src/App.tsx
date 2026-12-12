@@ -4,6 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Zap,
   Settings,
+  Images,
+  Minus,
   Clock3,
   Heart,
   Pin,
@@ -26,6 +28,9 @@ import {
 import { pasteMessage } from "./paste.ts";
 import "@fontsource/fredoka/latin-600.css";
 import "./App.css";
+import SettingsPage, { type Theme } from "./Settings";
+import FloatingIcon from "./FloatingIcon";
+import { watchIdle } from "./idle";
 import Manager from "./Manager";
 import { useLibraryList } from "./useLibraryList";
 
@@ -53,7 +58,25 @@ export default function App() {
   const [group, choose] = useState("");
   const [items, save] = useState<Sticker[]>([]);
   const [pinned, pin] = useStored("pin", true);
-  const [managing, manage] = useState(false);
+  const [transparency, setTransparency] = useStored("transparency", 0);
+  const [page, navigate] = useState<"picker" | "settings" | "manager">(
+    "picker",
+  );
+  const [theme, setTheme] = useStored<Theme>("theme", "system");
+  const [floating, setFloating] = useStored("floating", false);
+  const [seconds, setSeconds] = useStored("idleSeconds", 5);
+  const [compact, collapse] = useState(false);
+  const [choosingFiles, setChoosingFiles] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    function update() {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (media.matches ? "dark" : "light") : theme;
+    }
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [theme]);
   const stars = useLibraryList("stars");
   const history = useLibraryList("recent");
   const archive = useLibraryList("removed");
@@ -69,6 +92,12 @@ export default function App() {
   useEffect(() => {
     sessionStorage.removeItem("restoreNotice");
   }, []);
+  useEffect(() => {
+    if (!panel) return;
+    invoke("set_appearance", { transparency }).catch(() =>
+      notify("無法套用視窗外觀"),
+    );
+  }, [transparency]);
   const [busy, setBusy] = useState(false);
   async function configure(enabled: boolean, prompt = false) {
     if (!panel) return;
@@ -110,18 +139,60 @@ export default function App() {
     }
   }, [notice]);
   useEffect(() => {
-    panel?.setAlwaysOnTop(pinned).catch(() => notify("無法變更置頂狀態"));
-  }, [pinned]);
+    if (!panel) return;
+    panel
+      .setAlwaysOnTop(pinned || compact)
+      .catch(() => notify("無法變更置頂狀態"));
+  }, [pinned, compact]);
+  useEffect(() => {
+    if (!panel) return;
+    invoke("set_compact", { compact }).catch(() => {
+      collapse(false);
+      setFloating(false);
+      notify("無法調整視窗大小");
+    });
+  }, [compact, setFloating]);
+  useEffect(() => {
+    if (!panel) return;
+    const listener = panel.listen("expand-picker", () => {
+      collapse(false);
+      window.dispatchEvent(new Event("activity"));
+    });
+    return () => {
+      void listener.then((stop) => stop());
+    };
+  }, []);
+  useEffect(() => {
+    if (
+      !panel ||
+      !floating ||
+      compact ||
+      page !== "picker" ||
+      draft ||
+      busy ||
+      choosingFiles
+    )
+      return;
+    return watchIdle(window, seconds, () => collapse(true));
+  }, [floating, compact, page, draft, busy, seconds, choosingFiles]);
+  useEffect(() => {
+    const input = file.current;
+    const cancel = () => setChoosingFiles(false);
+    input?.addEventListener("cancel", cancel);
+    return () => input?.removeEventListener("cancel", cancel);
+  }, [page, compact]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!managing && !draft && e.key === "Escape") {
-        if (query) search("");
+      if (page === "picker" && !draft && !busy && e.key === "Escape") {
+        if (compact) panel?.hide();
+        else if (query) search("");
+        else if (floating && panel) collapse(true);
         else panel?.hide();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [query, draft, managing]);
+  }, [query, draft, page, busy, floating, compact]);
   async function submit(pack: string, tags: string[], name: string) {
     if (!draft) return;
     setBusy(true);
@@ -190,7 +261,22 @@ export default function App() {
   const shown = base.filter(
     (item) => (!group || item.pack === group) && matches(item, term),
   );
-  if (managing)
+  if (compact) return <FloatingIcon expand={() => collapse(false)} />;
+  if (page === "settings")
+    return (
+      <SettingsPage
+        theme={theme}
+        setTheme={setTheme}
+        transparency={transparency}
+        setTransparency={setTransparency}
+        floating={floating}
+        setFloating={setFloating}
+        seconds={seconds}
+        setSeconds={setSeconds}
+        close={() => navigate("picker")}
+      />
+    );
+  if (page === "manager")
     return (
       <Manager
         items={items}
@@ -201,7 +287,7 @@ export default function App() {
           choose("");
           search("");
           select("全部");
-          manage(false);
+          navigate("picker");
         }}
       />
     );
@@ -220,13 +306,21 @@ export default function App() {
         <img className="brand" src="/animood.png" alt="" />
         <strong className="wordmark">Animood</strong>
         <button
-          title="管理貼圖與設定"
-          aria-label="管理貼圖與設定"
+          title="管理貼圖"
+          aria-label="管理貼圖"
           disabled={!ready || busy}
           onClick={() => {
             notify("");
-            manage(true);
+            navigate("manager");
           }}
+        >
+          <Images size={18} />
+        </button>
+        <button
+          title="設定"
+          aria-label="設定"
+          disabled={busy}
+          onClick={() => navigate("settings")}
         >
           <Settings size={18} />
         </button>
@@ -243,7 +337,7 @@ export default function App() {
               }}
             >
               {direct ? <Zap size={14} /> : <Copy size={14} />}
-              {direct ? "直接插入" : "僅複製"}
+              <span>{direct ? "直接插入" : "僅複製"}</span>
             </button>
             <button
               className={pinned ? "active" : ""}
@@ -253,7 +347,20 @@ export default function App() {
             >
               <Pin size={17} />
             </button>
-            <button title="隱藏面板" onClick={() => panel.hide()}>
+            <button
+              title="縮成懸浮圖示"
+              aria-label="縮成懸浮圖示"
+              disabled={busy}
+              onClick={() => collapse(true)}
+            >
+              <Minus size={18} />
+            </button>
+            <button
+              title="隱藏面板"
+              aria-label="隱藏面板"
+              disabled={busy}
+              onClick={() => panel.hide()}
+            >
               <X size={19} />
             </button>
           </>
@@ -276,6 +383,7 @@ export default function App() {
           multiple
           accept=".png,.apng,.gif"
           onChange={(e) => {
+            setChoosingFiles(false);
             if (e.target.files?.length)
               edit({ files: Array.from(e.target.files) });
             e.target.value = "";
@@ -285,7 +393,10 @@ export default function App() {
           className="add"
           title="匯入 PNG、APNG 或 GIF"
           disabled={busy}
-          onClick={() => file.current?.click()}
+          onClick={() => {
+            setChoosingFiles(true);
+            file.current?.click();
+          }}
         >
           <Plus size={22} />
         </button>

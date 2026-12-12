@@ -1,7 +1,7 @@
 mod backup;
 mod convert;
 mod library;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "macos")]
@@ -71,6 +71,8 @@ fn copy_sticker(app: tauri::AppHandle, id: String) -> Result<isize, String> {
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn am_compact(handle: *mut std::ffi::c_void, compact: i32);
+    fn am_appearance(handle: *mut std::ffi::c_void, transparency: u8);
     fn am_capture();
     fn am_enable(on: i32);
     fn am_access(prompt: i32) -> i32;
@@ -104,8 +106,29 @@ async fn paste_original(change: isize) -> i32 {
     }
 }
 
+#[tauri::command]
+fn set_appearance(window: tauri::WebviewWindow, transparency: u8) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = window.ns_window().map_err(|e| e.to_string())?;
+        unsafe { am_appearance(handle, transparency) };
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_compact(window: tauri::WebviewWindow, compact: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = window.ns_window().map_err(|e| e.to_string())?;
+        unsafe { am_compact(handle, compact as i32) };
+    }
+    Ok(())
+}
+
 fn show_picker(app: &tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window("main") {
+        let _ = panel.emit("expand-picker", ());
         let _ = panel.unminimize();
         let _ = panel.show();
         let _ = panel.set_focus();
@@ -126,15 +149,22 @@ pub fn run() {
                     return;
                 }
                 if let Some(panel) = app.get_webview_window("main") {
-                    if panel.is_visible().unwrap_or(false) && panel.is_focused().unwrap_or(false) {
+                    let compact = panel
+                        .inner_size()
+                        .ok()
+                        .zip(panel.scale_factor().ok())
+                        .is_some_and(|(size, scale)| size.to_logical::<f64>(scale).width < 100.0);
+                    if !compact
+                        && panel.is_visible().unwrap_or(false)
+                        && panel.is_focused().unwrap_or(false)
+                    {
                         let _ = panel.hide();
                     } else {
                         #[cfg(target_os = "macos")]
                         unsafe {
                             am_capture();
                         }
-                        let _ = panel.show();
-                        let _ = panel.set_focus();
+                        show_picker(app);
                     }
                 }
             });
@@ -144,6 +174,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            set_compact,
+            set_appearance,
             copy_sticker,
             configure_paste,
             paste_original,

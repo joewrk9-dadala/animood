@@ -1,13 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
-  FolderOpen,
   Archive,
   RotateCcw,
   Check,
   Search,
-  HardDriveDownload,
   Pencil,
 } from "lucide-react";
 import { matches, parseTags, saveMetadata, type Sticker } from "./library";
@@ -32,7 +29,7 @@ export default function Manager({
   const [group, choose] = useState("");
   const [text, search] = useState("");
   const [selection, select] = useState<string[]>([]);
-  const [dialog, show] = useState<"storage" | "edit" | null>(null);
+  const [dialog, show] = useState(false);
   const [busy, wait] = useState(false);
   const [notice, tell] = useState("");
   const modal = useRef<HTMLDialogElement>(null);
@@ -116,7 +113,7 @@ export default function Manager({
               : [...new Set([...item.tags, ...tags])],
         })),
       );
-      show(null);
+      show(false);
       reset();
       reload();
       tell("已更新 " + picked.length + " 張貼圖");
@@ -129,19 +126,6 @@ export default function Manager({
           <ArrowLeft size={20} />
         </button>
         <strong>管理貼圖</strong>
-        {isTauri() && (
-          <button
-            className="storage"
-            disabled={busy}
-            onClick={() => {
-              tell("");
-              show("storage");
-            }}
-          >
-            <FolderOpen size={16} />
-            資料夾與備份
-          </button>
-        )}
       </header>
       <section>
         <label>
@@ -254,7 +238,7 @@ export default function Manager({
             className="change"
             onClick={() => {
               tell("");
-              show("edit");
+              show(true);
             }}
           >
             <Pencil size={14} />
@@ -285,154 +269,78 @@ export default function Manager({
           onCancel={(e) => {
             e.preventDefault();
             if (!busy) {
-              show(null);
+              show(false);
               tell("");
             }
           }}
         >
-          {dialog === "storage" ? (
-            <>
-              <h3>資料夾與備份</h3>
-              <button
-                className="folder"
-                disabled={busy}
-                onClick={() =>
-                  task(() => invoke("open_library", { imagesOnly: false }))
-                }
-              >
-                <FolderOpen size={18} />
-                開啟儲存資料夾
-              </button>
-              <button
-                className="folder"
-                disabled={busy}
-                onClick={() =>
-                  task(() => invoke("open_library", { imagesOnly: true }))
-                }
-              >
-                <FolderOpen size={18} />
-                只看匯入的圖片
-              </button>
-              <button
-                className="folder"
-                disabled={busy}
-                onClick={() =>
-                  task(async () => {
-                    const name = await invoke<string | null>("restore_library");
-                    if (!name) return;
-                    sessionStorage.setItem(
-                      "restoreNotice",
-                      "還原完成，原貼圖庫已備份到下載項目／" + name,
-                    );
-                    window.location.reload();
-                  })
-                }
-              >
-                <RotateCcw size={18} />
-                從備份還原
-              </button>
-              <small>
-                備份會在「下載項目」建立新資料夾，包含圖片、系列、標籤、收藏、最近使用和已移除紀錄。
-              </small>
-              {notice && (
-                <div role="status" className="result">
-                  {notice}
-                </div>
-              )}
-              <section>
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    tell("");
-                    show(null);
-                  }}
-                >
-                  關閉
-                </button>
-                <button
-                  disabled={busy}
-                  className="add"
-                  onClick={() =>
-                    task(async () => {
-                      const name = await invoke<string>("backup_library");
-                      tell("已備份到下載項目／" + name);
-                    })
-                  }
-                >
-                  <HardDriveDownload size={16} />
-                  {busy ? "處理中…" : "建立備份"}
-                </button>
-              </section>
-            </>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                update(new FormData(e.currentTarget));
-              }}
-            >
-              <h3>編輯 {picked.length} 張貼圖</h3>
-              {single && (
-                <label>
-                  名稱
-                  <input required name="name" defaultValue={single.name} />
-                </label>
-              )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              update(new FormData(e.currentTarget));
+            }}
+          >
+            <h3>編輯 {picked.length} 張貼圖</h3>
+            {single && (
               <label>
-                系列
-                <input
-                  name="pack"
-                  required={!!single}
-                  list="series"
-                  placeholder="留空保留各自的系列"
-                  defaultValue={single?.pack}
-                />
+                名稱
+                <input required name="name" defaultValue={single.name} />
               </label>
-              <datalist id="series">
-                {groups.map((g) => (
-                  <option key={g} value={g} />
-                ))}
-              </datalist>
-              <label>
-                {single ? (
-                  "標籤"
-                ) : (
-                  <select name="action" aria-label="標籤操作">
-                    <option value="add">新增標籤</option>
-                    <option value="remove">移除標籤</option>
-                  </select>
-                )}
-                <input
-                  name="tags"
-                  defaultValue={single?.tags.join("、")}
-                  placeholder="開心、早安"
-                />
-              </label>
-              <small>
-                {single ? "用逗號或空格分隔標籤" : "未指定的標籤會保留"}
-              </small>
-              {notice && (
-                <div role="status" className="result">
-                  {notice}
-                </div>
+            )}
+            <label>
+              系列
+              <input
+                name="pack"
+                required={!!single}
+                list="series"
+                placeholder="留空保留各自的系列"
+                defaultValue={single?.pack}
+              />
+            </label>
+            <datalist id="series">
+              {groups.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+            <label>
+              {single ? (
+                "標籤"
+              ) : (
+                <select name="action" aria-label="標籤操作">
+                  <option value="add">新增標籤</option>
+                  <option value="remove">移除標籤</option>
+                </select>
               )}
-              <section>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    show(null);
-                    tell("");
-                  }}
-                >
-                  取消
-                </button>
-                <button className="add" disabled={busy}>
-                  儲存
-                </button>
-              </section>
-            </form>
-          )}
+              <input
+                name="tags"
+                defaultValue={single?.tags.join("、")}
+                placeholder="開心、早安"
+              />
+            </label>
+            <small>
+              {single ? "用逗號或空格分隔標籤" : "未指定的標籤會保留"}
+            </small>
+            {notice && (
+              <div role="status" className="result">
+                {notice}
+              </div>
+            )}
+            <section>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  show(false);
+                  tell("");
+                }}
+              >
+                取消
+              </button>
+              <button className="add" disabled={busy}>
+                儲存
+              </button>
+            </section>
+          </form>
         </dialog>
       )}
     </main>

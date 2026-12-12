@@ -1,0 +1,82 @@
+.settings header {
+  height: 52px;
+}
+.settings strong {
+  font-size: 18px;
+}
+.preferences {
+  overflow-y: auto;
+  padding: 0 17px 16px;
+  font-size: 13px;
+}
+.preferences h3 {
+  font-size: 13px;
+  margin: 17px 0 8px;
+  color: var(--accent);
+}
+.preferences label {
+  color: var(--text);
+  justify-content: space-between;
+  margin-bottom: 5px;
+  height: 40px;
+}
+.preferences select {
+  background: var(--surface);
+  max-width: none;
+}
+.preferences input {
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.preferences output {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.preferences input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 36px;
+  height: 22px;
+  background: var(--muted);
+  border-radius: 12px;
+}
+.preferences input[role="switch"]::before {
+  display: block;
+  content: "";
+  margin: 3px;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+}
+.preferences input:checked {
+  background: var(--primary);
+}
+.preferences input:checked::before {
+  transform: translateX(14px);
+}
+.preferences fieldset {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.preferences button {
+  color: var(--accent);
+  background: var(--tint);
+  gap: 6px;
+  height: 37px;
+}
+.preferences button:hover {
+  background: var(--hover);
+}
+.preferences small {
+  display: block;
+  margin: 7px 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
