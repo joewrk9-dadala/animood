@@ -1,3 +1,4 @@
+mod backup;
 mod convert;
 mod library;
 use tauri::Manager;
@@ -136,6 +137,9 @@ pub fn run() {
             paste_original,
             library::import_sticker,
             library::save_stickers,
+            backup::library_state,
+            backup::open_library,
+            backup::backup_library,
             library::list_stickers
         ])
         .build(tauri::generate_context!())

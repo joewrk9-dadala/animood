@@ -29,9 +29,21 @@ npm run tauri dev
 3. Animood 會覆寫系統剪貼簿，嘗試恢復原本的 App，核對視窗、焦點元件和可取得的網頁識別資料，再定向送出一次 ⌘ V。只在記憶體暫存目標，不讀取草稿文字，不會按 Enter。
 4. 無法確認目標時會提示手動貼上。若貼上指令送出但 App 沒有加入附件，可直接按 ⌘ V。若剪貼簿在操作中被改寫，請重新選圖。系統無法確認對方是否接受附件或播放動畫，請先檢查草稿。
 
+## 管理與搬移貼圖
+
+點標題列的書架圖示進入「管理貼圖」。先用系列或關鍵字篩選，再點選一張或多張。選一張可改名稱、系列和標籤。全選目前系列再批次改系列名，即可重新命名或合併系列。批次加減標籤只會修改指定項目。
+
+「移除」會隱藏貼圖，保留檔案和收藏紀錄，可在「已移除」還原。此操作不釋放硬碟空間。
+
+在 macOS 的「管理貼圖 → 資料夾與備份」中可開啟資料庫所在資料夾，或只看匯入的圖片。請保留圖片檔名，避免破壞資料庫連結。
+
+1. 選「建立備份」。Animood 會在下載項目建立獨立資料夾並嘗試在 Finder 開啟。內含 animood.sqlite3 和 stickers/，備份包含已移除的圖片。內建範例由 App 提供，備份只記錄對它們所做的變更。
+2. 搬到另一台 Mac 時，在目標 Mac 開啟一次 Animood，從管理畫面開啟儲存資料夾。先備份目標端原有資料，再完全退出 Animood。
+3. 將目標端的 animood.sqlite3 和 stickers/ 一起移至別處保留，再把備份內同名的檔案和資料夾放入原位置。重新啟動確認貼圖庫。整庫還原會取代目標端資料，沒有自動合併功能。
+
 ## 本機資料
 
-桌面版在 ~/Library/Application Support/app.animood.desktop/ 下保存 animood.sqlite3 與 stickers/ 原檔，備份時請一起保留。貼圖內容的 SHA-256 作為檔名及資料庫識別碼，名稱、系列與多個標籤分別由 stickers 和 sticker_tags 管理。收藏、最近使用和置頂偏好保存在 WebView 的 localStorage。瀏覽器預覽的貼圖使用 IndexedDB，與桌面版資料各自獨立。
+桌面版在 ~/Library/Application Support/app.animood.desktop/ 下保存 animood.sqlite3 與 stickers/ 原檔，備份時請一起保留。貼圖內容的 SHA-256 作為檔名及資料庫識別碼，名稱、系列與多個標籤分別由 stickers 和 sticker_tags 管理。收藏、最近使用和已移除紀錄由 library_state 管理。第一次啟動新版時，若資料庫沒有這些紀錄，就從 WebView 的 localStorage 帶入。置頂和插入偏好留在本機。瀏覽器預覽的貼圖使用 IndexedDB，與桌面版資料各自獨立。
 
 ## 驗證
 
@@ -43,4 +55,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 內建 12 張原創透明 GIF 動畫。若需重新產生，可安裝 Pillow 和 FFmpeg 後執行 python3 scripts/moods.py。一般建置不需要 Python。
 
-目前尚未實作拖曳輸出、完整貼圖包管理及 Windows 剪貼簿支援。
+目前尚未實作拖曳輸出、自動合併備份及 Windows 剪貼簿支援。

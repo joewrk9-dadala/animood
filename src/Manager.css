@@ -1,0 +1,138 @@
+.manager header {
+  padding: 0 14px;
+  gap: 6px;
+}
+.manager strong {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.manager button {
+  gap: 6px;
+}
+.manager .storage,
+.manager .change {
+  color: #6240cd;
+  background: #f0ebff;
+  font-size: 13px;
+  padding: 0 11px;
+}
+.manager section select {
+  height: 38px;
+  background: #f6f5fa;
+}
+.manager .selectAll {
+  margin-left: auto;
+  color: #6742dd;
+}
+.manager article {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 14px 12px;
+}
+.manager .row {
+  flex: none;
+  width: 100%;
+  height: 64px;
+  padding: 5px 11px 5px 6px;
+  gap: 10px;
+  text-align: left;
+  border: 1px solid #f0eef5;
+  border-radius: 14px;
+}
+.row img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+}
+.row span {
+  flex: 1;
+  min-width: 0;
+}
+.row b,
+.row small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.row b {
+  font-weight: 600;
+  color: #2f293e;
+  margin-bottom: 4px;
+}
+.row small {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.row i {
+  border: 1px solid #d8d5df;
+  border-radius: 6px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: white;
+}
+.manager .row[aria-pressed="true"] {
+  border-color: #ac95ff;
+  background: #f6f4ff;
+}
+.row[aria-pressed="true"] i {
+  background: #6742dd;
+  border-color: #6742dd;
+}
+.manager footer {
+  height: 56px;
+}
+.manager footer span {
+  margin-right: auto;
+}
+.manager .remove {
+  color: #b5364b;
+  background: #fff1f4;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.manager button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.manager .folder {
+  width: 100%;
+  justify-content: start;
+  padding: 0 12px;
+  height: 39px;
+  background: #f5f3fc;
+  color: #5339a4;
+  margin-bottom: 10px;
+}
+.manager dialog small {
+  display: block;
+  line-height: 1.65;
+}
+.manager .result {
+  background: #f4f1ff;
+  padding: 7px 15px;
+  font-size: 12px;
+  color: #5639b5;
+  overflow-wrap: anywhere;
+  max-height: 75px;
+  overflow: auto;
+}
+.manager dialog .result {
+  margin-top: 9px;
+  border-radius: 9px;
+}
+@media (max-width: 390px) {
+  header {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  header strong {
+    font-size: 18px;
+  }
+  .mode {
+    padding: 0 4px;
+  }
+}

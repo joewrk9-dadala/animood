@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Zap,
+  Library,
   Clock3,
   Heart,
   Pin,
@@ -25,6 +26,8 @@ import {
 } from "./library";
 import { pasteMessage } from "./paste.ts";
 import "./App.css";
+import Manager from "./Manager";
+import { useLibraryList } from "./useLibraryList";
 
 const panel = isTauri() ? getCurrentWindow() : null;
 const tabs = [
@@ -48,10 +51,16 @@ export default function App() {
   const [query, search] = useState("");
   const [draft, edit] = useState<Draft>();
   const [group, choose] = useState("");
-  const [all, save] = useState<Sticker[]>([]);
+  const [items, save] = useState<Sticker[]>([]);
   const [pinned, pin] = useStored("pin", true);
-  const [favorites, favorite] = useStored<string[]>("stars", []);
-  const [recent, remember] = useStored<string[]>("recent", []);
+  const [managing, manage] = useState(false);
+  const stars = useLibraryList("stars");
+  const history = useLibraryList("recent");
+  const archive = useLibraryList("removed");
+  const ready = stars.ready && history.ready && archive.ready;
+  const favorites = stars.value;
+  const recent = history.value;
+  const all = items.filter((item) => !archive.value.includes(item.id));
   const [direct, setDirect] = useStored("directPaste", true);
   const [allowed, setAllowed] = useState(false);
   const [notice, notify] = useState("");
@@ -100,14 +109,14 @@ export default function App() {
   }, [pinned]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!draft && e.key === "Escape") {
+      if (!managing && !draft && e.key === "Escape") {
         if (query) search("");
         else panel?.hide();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [query, draft]);
+  }, [query, draft, managing]);
   async function submit(pack: string, tags: string[], name: string) {
     if (!draft) return;
     setBusy(true);
@@ -117,11 +126,11 @@ export default function App() {
         notify("已更新貼圖");
       } else {
         const files = draft.files ?? [];
-        const n = await importStickers(files, pack, tags, all);
+        const n = await importStickers(files, pack, tags, items);
         notify(
           n
             ? "已匯入 " + n + " 張，略過 " + (files.length - n) + " 張"
-            : "沒有新增，請檢查重複檔案或圖片格式",
+            : "請檢查重複檔案、已移除貼圖或圖片格式",
         );
         if (!n) return;
       }
@@ -156,9 +165,9 @@ export default function App() {
         link.click();
         notify("已要求下載原檔");
       }
-      remember((prev) =>
-        [item.id, ...prev.filter((id) => id !== item.id)].slice(0, 32),
-      );
+      await history
+        .write([item.id, ...recent.filter((id) => id !== item.id)].slice(0, 32))
+        .catch(() => notify("無法儲存最近使用紀錄"));
     } catch {
       notify("複製失敗，請重試");
     } finally {
@@ -176,6 +185,21 @@ export default function App() {
   const shown = base.filter(
     (item) => (!group || item.pack === group) && matches(item, term),
   );
+  if (managing)
+    return (
+      <Manager
+        items={items}
+        removed={archive.value}
+        setRemoved={archive.write}
+        reload={() => refresh((r) => r + 1)}
+        close={() => {
+          choose("");
+          search("");
+          select("全部");
+          manage(false);
+        }}
+      />
+    );
   return (
     <main>
       {draft && (
@@ -192,6 +216,17 @@ export default function App() {
           <Smile size={21} />
         </span>
         <strong>Animood</strong>
+        <button
+          title="管理貼圖"
+          aria-label="管理貼圖"
+          disabled={!ready || busy}
+          onClick={() => {
+            notify("");
+            manage(true);
+          }}
+        >
+          <Library size={18} />
+        </button>
         {panel && (
           <>
             <button
@@ -292,7 +327,7 @@ export default function App() {
                   item.pack,
                   ...item.tags.map((t) => "#" + t),
                 ].join(" · ")}
-                disabled={busy}
+                disabled={busy || !ready}
                 onClick={() => copy(item)}
               >
                 <img
@@ -314,12 +349,15 @@ export default function App() {
                 className="heart"
                 aria-label={"收藏 " + item.name}
                 aria-pressed={liked}
+                disabled={busy || !ready}
                 onClick={() =>
-                  favorite(
-                    liked
-                      ? favorites.filter((id) => id !== item.id)
-                      : [...favorites, item.id],
-                  )
+                  stars
+                    .write(
+                      liked
+                        ? favorites.filter((id) => id !== item.id)
+                        : [...favorites, item.id],
+                    )
+                    .catch(() => notify("無法儲存收藏"))
                 }
               >
                 <Heart size={14} fill={liked ? "currentColor" : "none"} />
@@ -347,7 +385,9 @@ export default function App() {
         ) : (
           <Copy size={15} />
         )}
-        {notice ||
+        {(stars.error || archive.error || history.error
+          ? "無法載入貼圖紀錄，請重新啟動"
+          : notice) ||
           (!panel ? (
             "網頁預覽 · 點選下載原檔"
           ) : !direct ? (

@@ -14,11 +14,11 @@ pub struct Metadata {
     gif: bool,
 }
 
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-fn database(app: &tauri::AppHandle) -> Result<Connection, String> {
+pub(crate) fn database(app: &tauri::AppHandle) -> Result<Connection, String> {
     let dir = root(app)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let conn = Connection::open(dir.join("animood.sqlite3")).map_err(|e| e.to_string())?;
@@ -26,9 +26,9 @@ fn database(app: &tauri::AppHandle) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn setup(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn setup(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS stickers(
+        "CREATE TABLE IF NOT EXISTS library_state(key_name TEXT PRIMARY KEY,ids TEXT NOT NULL); CREATE TABLE IF NOT EXISTS stickers(
         id TEXT PRIMARY KEY, name TEXT NOT NULL, series TEXT NOT NULL, source_url TEXT
     );
     CREATE TABLE IF NOT EXISTS sticker_tags(
