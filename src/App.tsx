@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Zap,
-  Library,
+  Settings,
   Clock3,
   Heart,
   Pin,
@@ -11,7 +11,6 @@ import {
   Search,
   X,
   Copy,
-  Smile,
   Layers,
   Pencil,
   Check,
@@ -25,6 +24,7 @@ import {
   type Sticker,
 } from "./library";
 import { pasteMessage } from "./paste.ts";
+import "@fontsource/fredoka/latin-600.css";
 import "./App.css";
 import Manager from "./Manager";
 import { useLibraryList } from "./useLibraryList";
@@ -63,7 +63,12 @@ export default function App() {
   const all = items.filter((item) => !archive.value.includes(item.id));
   const [direct, setDirect] = useStored("directPaste", true);
   const [allowed, setAllowed] = useState(false);
-  const [notice, notify] = useState("");
+  const [notice, notify] = useState(
+    () => sessionStorage.getItem("restoreNotice") ?? "",
+  );
+  useEffect(() => {
+    sessionStorage.removeItem("restoreNotice");
+  }, []);
   const [busy, setBusy] = useState(false);
   async function configure(enabled: boolean, prompt = false) {
     if (!panel) return;
@@ -212,20 +217,18 @@ export default function App() {
         />
       )}
       <header data-tauri-drag-region>
-        <span className="brand">
-          <Smile size={21} />
-        </span>
-        <strong>Animood</strong>
+        <img className="brand" src="/animood.png" alt="" />
+        <strong className="wordmark">Animood</strong>
         <button
-          title="管理貼圖"
-          aria-label="管理貼圖"
+          title="管理貼圖與設定"
+          aria-label="管理貼圖與設定"
           disabled={!ready || busy}
           onClick={() => {
             notify("");
             manage(true);
           }}
         >
-          <Library size={18} />
+          <Settings size={18} />
         </button>
         {panel && (
           <>

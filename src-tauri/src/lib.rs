@@ -104,8 +104,20 @@ async fn paste_original(change: isize) -> i32 {
     }
 }
 
+fn show_picker(app: &tauri::AppHandle) {
+    if let Some(panel) = app.get_webview_window("main") {
+        let _ = panel.unminimize();
+        let _ = panel.show();
+        let _ = panel.set_focus();
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
+        // Handle repeat launches before registering the global shortcut.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_picker(app);
+        }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let toggle = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
@@ -140,6 +152,7 @@ pub fn run() {
             backup::library_state,
             backup::open_library,
             backup::backup_library,
+            backup::restore_library,
             library::list_stickers
         ])
         .build(tauri::generate_context!())
@@ -147,10 +160,7 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(panel) = app.get_webview_window("main") {
-                    let _ = panel.show();
-                    let _ = panel.set_focus();
-                }
+                show_picker(app);
             }
         });
 }

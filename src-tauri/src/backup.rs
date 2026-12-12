@@ -65,6 +65,30 @@ pub fn open_library(app: tauri::AppHandle, images_only: bool) -> Result<(), Stri
     reveal(if images_only { &files } else { &dir })
 }
 
+fn verified_image(dir: &Path, id: &str) -> RestoreResult<(PathBuf, Vec<u8>)> {
+    if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("無效的貼圖編號".into());
+    }
+    let path = sticker_path(dir, id);
+    let meta = fs::symlink_metadata(&path).map_err(|_| "找不到貼圖原檔")?;
+    if !meta.is_file() || !(14..=8 * 1024 * 1024).contains(&meta.len()) {
+        return Err("無效的圖片檔".into());
+    }
+    let bytes = fs::read(&path)?;
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(&bytes)) != id {
+        return Err("貼圖內容與索引不符".into());
+    }
+    let gif = bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a");
+    if (gif && !path.ends_with(format!("{id}.gif")))
+        || (!gif
+            && (!bytes.starts_with(b"\x89PNG\r\n\x1a\n") || !path.ends_with(format!("{id}.png"))))
+    {
+        return Err("圖片格式與副檔名不符".into());
+    }
+    Ok((path, bytes))
+}
+
 // Snapshot the database first, then copy its referenced, content-addressed files.
 // Publish only complete backups. No writes to the live library.
 fn snapshot(
@@ -83,18 +107,7 @@ fn snapshot(
         if id.starts_with("sample-") {
             continue;
         }
-        if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err("無效的貼圖編號".into());
-        }
-        let path = sticker_path(&source.join("stickers"), &id);
-        if !fs::symlink_metadata(&path)?.is_file() {
-            return Err("無效的圖片檔".into());
-        }
-        let bytes = fs::read(&path)?;
-        use sha2::{Digest, Sha256};
-        if format!("{:x}", Sha256::digest(&bytes)) != id {
-            return Err("貼圖內容與索引不符".into());
-        }
+        let (path, bytes) = verified_image(&source.join("stickers"), &id)?;
         fs::write(files.join(path.file_name().unwrap()), bytes)?;
     }
     Ok(())
@@ -129,6 +142,145 @@ pub async fn backup_library(app: tauri::AppHandle) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(target_os = "macos")]
+fn choose_backup() -> Option<PathBuf> {
+    use std::ffi::{CStr, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn am_choose_backup() -> *mut c_char;
+        fn am_free_path(path: *mut c_char);
+    }
+    // AppKit returns a strdup copy, or null if either dialog was cancelled.
+    unsafe {
+        let path = am_choose_backup();
+        if path.is_null() {
+            return None;
+        }
+        let folder = std::ffi::OsStr::from_bytes(CStr::from_ptr(path).to_bytes()).to_owned();
+        am_free_path(path);
+        Some(folder.into())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn choose_backup() -> Option<PathBuf> {
+    None
+}
+
+#[tauri::command]
+pub async fn restore_library(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(source) = choose_backup() else {
+            return Ok(None);
+        };
+        let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
+        let backup = restore(&mut database(&app)?, &root(&app)?, &source, &downloads)
+            .map_err(|e| format!("無法還原貼圖庫：{e}"))?;
+        Ok(Some(
+            backup.file_name().unwrap().to_string_lossy().into_owned(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+type RestoreResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn restore(
+    live: &mut Connection,
+    root: &Path,
+    source: &Path,
+    downloads: &Path,
+) -> RestoreResult<PathBuf> {
+    let db = source.join("animood.sqlite3");
+    let images = source.join("stickers");
+    if source.canonicalize()? == root.canonicalize()?
+        || !db.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !images.symlink_metadata().is_ok_and(|m| m.is_dir())
+    {
+        return Err("請選擇含有 animood.sqlite3 和 stickers 的備份資料夾".into());
+    }
+    let input = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    input.execute_batch("PRAGMA trusted_schema=OFF; BEGIN")?;
+    if input.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))? != "ok"
+        || input.prepare("PRAGMA foreign_key_check")?.exists([])?
+    {
+        return Err("備份資料庫已損毀".into());
+    }
+
+    // Import values only. Never install a backup's schema, triggers or indexes.
+    let mut rows =
+        input.prepare("SELECT id,name,series,source_url FROM stickers ORDER BY rowid")?;
+    let mut tags = input.prepare("SELECT sticker_id,tag FROM sticker_tags ORDER BY rowid")?;
+    let mut state = input.prepare("SELECT key_name,ids FROM library_state")?;
+    let safety = create_backup(live, root, downloads)
+        .map_err(|e| format!("無法備份目前的貼圖庫，已停止還原：{e}"))?;
+    let files = root.join("stickers");
+    fs::create_dir_all(&files)?;
+    let mut added = Vec::new();
+    // Files are content-addressed. Only add missing files, so the previous
+    // database remains usable until the transaction commits.
+    let result = (|| -> RestoreResult<()> {
+        let tx = live.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM sticker_tags; DELETE FROM stickers; DELETE FROM library_state;",
+        )?;
+        let mut stickers = rows.query([])?;
+        while let Some(row) = stickers.next()? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let series: String = row.get(2)?;
+            let url: Option<String> = row.get(3)?;
+            if name.trim().is_empty() || series.trim().is_empty() {
+                return Err("備份缺少貼圖名稱或系列".into());
+            }
+            if !id
+                .strip_prefix("sample-")
+                .and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| n < 12 && id == format!("sample-{n}"))
+            {
+                let (path, bytes) = verified_image(&images, &id)?;
+                let dest = files.join(path.file_name().unwrap());
+                if dest.exists() {
+                    verified_image(&files, &id)?;
+                } else {
+                    let (_, saved) = crate::library::store(files.clone(), &bytes)?;
+                    added.push(saved);
+                }
+            }
+            tx.execute(
+                "INSERT INTO stickers(id,name,series,source_url) VALUES(?1,?2,?3,?4)",
+                params![id, name, series, url],
+            )?;
+        }
+        let mut pairs = tags.query([])?;
+        while let Some(row) = pairs.next()? {
+            tx.execute(
+                "INSERT INTO sticker_tags(sticker_id,tag) VALUES(?1,?2)",
+                params![row.get::<_, String>(0)?, row.get::<_, String>(1)?],
+            )?;
+        }
+        let mut lists = state.query([])?;
+        while let Some(row) = lists.next()? {
+            let ids: Vec<String> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            preference(&tx, &row.get::<_, String>(0)?, &ids, false)?;
+        }
+        // Prevent legacy WebView preferences from leaking into a partial backup.
+        for key in ["stars", "recent", "removed"] {
+            preference(&tx, key, &[], true)?;
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for path in added {
+            let _ = fs::remove_file(path);
+        }
+        return Err(e);
+    }
+    Ok(safety)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,7 +310,30 @@ mod tests {
             preference(&conn, key, std::slice::from_ref(&id), true).unwrap();
         }
         let dir2 = create_backup(&conn, &dir, &dir).unwrap();
-        let restored = Connection::open(dir2.join("animood.sqlite3")).unwrap();
+        let target = dir.join("target");
+        fs::create_dir(&target).unwrap();
+        let mut restored = Connection::open(target.join("animood.sqlite3")).unwrap();
+        crate::library::setup(&restored).unwrap();
+        restored
+            .execute(
+                "INSERT INTO stickers(id,name,series) VALUES('sample-0','原本','舊系列')",
+                [],
+            )
+            .unwrap();
+        let safety = restore(&mut restored, &target, &dir2, &target).unwrap();
+        let old = Connection::open(safety.join("animood.sqlite3")).unwrap();
+        let names = |db: &Connection| {
+            db.query_row("SELECT group_concat(name) FROM stickers", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(names(&old), "原本");
+        assert_eq!(names(&restored), "早安");
+        assert_eq!(
+            fs::read(sticker_path(&target.join("stickers"), &id)).unwrap(),
+            bytes
+        );
         for key in ["stars", "recent", "removed"] {
             assert_eq!(preference(&restored, key, &[], true).unwrap(), [id.clone()]);
         }
@@ -173,9 +348,35 @@ mod tests {
             fs::read(sticker_path(&dir2.join("stickers"), &id)).unwrap(),
             bytes
         );
+        // Damage the backup after export. Neither the current library nor
+        // its working image should change when validation fails.
+        restored
+            .execute("UPDATE stickers SET name='保留'", [])
+            .unwrap();
+        fs::write(sticker_path(&dir2.join("stickers"), &id), b"broken").unwrap();
+        let failed = dir.join("failed");
+        fs::create_dir(&failed).unwrap();
+        assert!(
+            restore(&mut restored, &target, &dir2, &failed)
+                .unwrap_err()
+                .to_string()
+                .contains("無效的圖片檔")
+        );
+        assert_eq!(names(&restored), "保留");
+        assert_eq!(
+            fs::read(sticker_path(&target.join("stickers"), &id)).unwrap(),
+            bytes
+        );
+        assert!(
+            restore(&mut restored, &target, &dir2, &dir.join("missing"))
+                .unwrap_err()
+                .to_string()
+                .contains("已停止還原")
+        );
+        assert_eq!(names(&restored), "保留");
         fs::remove_file(path).unwrap();
         assert!(create_backup(&conn, &dir, &dir).is_err());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
         fs::remove_dir_all(dir).unwrap();
     }
 }

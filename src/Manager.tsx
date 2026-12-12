@@ -132,6 +132,7 @@ export default function Manager({
         {isTauri() && (
           <button
             className="storage"
+            disabled={busy}
             onClick={() => {
               tell("");
               show("storage");
@@ -311,6 +312,24 @@ export default function Manager({
               >
                 <FolderOpen size={18} />
                 只看匯入的圖片
+              </button>
+              <button
+                className="folder"
+                disabled={busy}
+                onClick={() =>
+                  task(async () => {
+                    const name = await invoke<string | null>("restore_library");
+                    if (!name) return;
+                    sessionStorage.setItem(
+                      "restoreNotice",
+                      "還原完成，原貼圖庫已備份到下載項目／" + name,
+                    );
+                    window.location.reload();
+                  })
+                }
+              >
+                <RotateCcw size={18} />
+                從備份還原
               </button>
               <small>
                 備份會在「下載項目」建立新資料夾，包含圖片、系列、標籤、收藏、最近使用和已移除紀錄。
