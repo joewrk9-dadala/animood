@@ -46,6 +46,7 @@ name = "animood"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "dirs",
  "image",
  "objc2-app-kit",
  "objc2-foundation",
@@ -57,6 +58,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "tempfile",
 ]
 
 [[package]]

@@ -19,10 +19,14 @@ pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn database(app: &tauri::AppHandle) -> Result<Connection, String> {
-    let dir = root(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    database_at(&root(app)?)
+}
+
+pub(crate) fn database_at(dir: &std::path::Path) -> Result<Connection, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let conn = Connection::open(dir.join("animood.sqlite3")).map_err(|e| e.to_string())?;
     setup(&conn).map_err(|e| e.to_string())?;
+    remove_legacy_samples(&conn).map_err(|e| e.to_string())?;
     Ok(conn)
 }
 
@@ -36,6 +40,29 @@ pub(crate) fn setup(conn: &Connection) -> rusqlite::Result<()> {
         tag TEXT NOT NULL, PRIMARY KEY(sticker_id,tag)
     ); CREATE INDEX IF NOT EXISTS tags_by_name ON sticker_tags(tag);",
     )
+}
+
+// Older releases could persist edits and preferences for bundled stickers.
+fn remove_legacy_samples(conn: &Connection) -> rusqlite::Result<()> {
+    if !conn
+        .prepare(
+            "SELECT 1 FROM stickers WHERE id GLOB 'sample-*'
+        UNION ALL SELECT 1 FROM library_state WHERE ids LIKE '%sample-%'",
+        )?
+        .exists([])?
+    {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "DELETE FROM sticker_tags WHERE sticker_id GLOB 'sample-*';
+        DELETE FROM stickers WHERE id GLOB 'sample-*';
+        UPDATE library_state SET ids = (
+          SELECT json_group_array(value) FROM json_each(library_state.ids)
+          WHERE value NOT GLOB 'sample-*' ORDER BY key
+        ) WHERE ids LIKE '%sample-%' AND json_valid(ids);",
+    )?;
+    tx.commit()
 }
 
 fn save(conn: &mut Connection, items: &[Metadata]) -> rusqlite::Result<()> {
@@ -94,12 +121,8 @@ pub fn save_stickers(app: tauri::AppHandle, items: Vec<Metadata>) -> Result<(), 
     for item in &items {
         if item.name.trim().is_empty()
             || item.pack.trim().is_empty()
-            || !(item.id.len() == 64 && item.id.bytes().all(|c| c.is_ascii_hexdigit())
-                || item
-                    .id
-                    .strip_prefix("sample-")
-                    .and_then(|n| n.parse::<u8>().ok())
-                    .is_some_and(|n| n < 12))
+            || item.id.len() != 64
+            || !item.id.bytes().all(|c| c.is_ascii_hexdigit())
         {
             return Err("貼圖資料不完整".into());
         }
@@ -155,16 +178,144 @@ pub async fn import_sticker(
     .map_err(|e| e.to_string())?
 }
 
+// Stage file removals while SQLite is still able to roll back the batch.
+fn delete_batch(
+    conn: &mut Connection,
+    dir: &std::path::Path,
+    ids: &[String],
+) -> Result<bool, Box<dyn std::error::Error>> {
+    use std::{collections::HashSet, fs};
+    let selected: HashSet<_> = ids.iter().collect();
+    if selected.is_empty()
+        || selected.len() != ids.len()
+        || ids
+            .iter()
+            .any(|id| id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err("無效的貼圖編號".into());
+    }
+    let mut moved = Vec::new();
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let tx = conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM sticker_tags WHERE sticker_id=?1", [id])?;
+            let count = tx.execute("DELETE FROM stickers WHERE id=?1", [id])?;
+            if count == 0 {
+                return Err("貼圖已不存在，請重新整理".into());
+            }
+            let file = sticker_path(dir, id);
+            if file.try_exists()? {
+                let pending = file.with_extension("deleting");
+                if pending.try_exists()? || !file.symlink_metadata()?.is_file() {
+                    return Err("貼圖檔案狀態異常".into());
+                }
+                fs::rename(&file, &pending)?;
+                moved.push((file, pending));
+            }
+        }
+        for key in ["stars", "recent", "removed"] {
+            let mut list = crate::backup::preference(&tx, key, &[], true)?;
+            list.retain(|id| !selected.contains(id));
+            crate::backup::preference(&tx, key, &list, false)?;
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(err) = result {
+        for (file, pending) in moved {
+            fs::rename(pending, file)?;
+        }
+        return Err(err);
+    }
+    let mut complete = true;
+    for (_, pending) in moved {
+        if fs::remove_file(pending).is_err() {
+            complete = false;
+        }
+    }
+    Ok(complete)
+}
+
+#[tauri::command]
+pub fn delete_stickers(app: tauri::AppHandle, ids: Vec<String>) -> Result<bool, String> {
+    delete_batch(&mut database(&app)?, &root(&app)?.join("stickers"), &ids)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remove_only_legacy_samples() {
+        let conn = Connection::open_in_memory().unwrap();
+        setup(&conn).unwrap();
+        conn.execute_batch("INSERT INTO stickers(id,name,series) VALUES ('sample-0','舊圖','舊系列'),('real','保留','匯入');
+        INSERT INTO sticker_tags VALUES('sample-0','舊標籤'),('real','標籤');").unwrap();
+        for key in ["stars", "recent", "removed"] {
+            conn.execute(
+                "INSERT INTO library_state(key_name,ids) VALUES(?1,?2)",
+                [key, r#"["sample-0","real","sample-11"]"#],
+            )
+            .unwrap();
+        }
+        remove_legacy_samples(&conn).unwrap();
+        remove_legacy_samples(&conn).unwrap();
+        let items = load(&conn).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].tags, ["標籤"]);
+        for key in ["stars", "recent", "removed"] {
+            assert_eq!(
+                crate::backup::preference(&conn, key, &[], true).unwrap(),
+                ["real"]
+            );
+        }
+    }
+
+    #[test]
+    fn deletion_is_permanent_and_rolls_back_on_failure() {
+        let dir = std::env::temp_dir().join(format!("animood-delete-{}", std::process::id()));
+        let mut conn = Connection::open_in_memory().unwrap();
+        setup(&conn).unwrap();
+        let (id, file) = store(dir.clone(), include_bytes!("../icons/32x32.png")).unwrap();
+        let ids = vec![id.clone()];
+        conn.execute(
+            "INSERT INTO stickers(id,name,series) VALUES(?1,'測試','系列')",
+            [&id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO sticker_tags VALUES(?1,'招呼')", [&id])
+            .unwrap();
+        for key in ["stars", "recent"] {
+            crate::backup::preference(&conn, key, &ids, false).unwrap();
+        }
+        assert!(delete_batch(&mut conn, &dir, &[id.clone(), "a".repeat(64)]).is_err());
+        assert!(file.exists());
+        assert_eq!(load(&conn).unwrap()[0].tags, ["招呼"]);
+        assert!(delete_batch(&mut conn, &dir, &ids).unwrap());
+        assert!(load(&conn).unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        for key in ["stars", "recent"] {
+            assert!(
+                crate::backup::preference(&conn, key, &[], true)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert!(
+            crate::backup::preference(&conn, "removed", &[], true)
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn edit_series_and_tags() {
         let mut conn = Connection::open_in_memory().unwrap();
         setup(&conn).unwrap();
         let mut item = Metadata {
             gif: false,
-            id: "sample-1".into(),
+            id: "a".repeat(64),
             name: "早安".into(),
             pack: "咖波".into(),
             tags: vec!["開心".into(), "招呼".into()],

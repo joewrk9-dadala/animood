@@ -7,7 +7,7 @@ use std::{
 };
 use tauri::Manager;
 
-fn preference(
+pub(crate) fn preference(
     conn: &Connection,
     key: &str,
     ids: &[String],
@@ -16,7 +16,8 @@ fn preference(
     if !matches!(key, "stars" | "recent" | "removed") {
         return Err("未知的紀錄類型".into());
     }
-    let json = serde_json::to_string(ids).map_err(|e| e.to_string())?;
+    let ids: Vec<_> = ids.iter().filter(|id| !id.starts_with("sample-")).collect();
+    let json = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
     conn.execute(
         "INSERT INTO library_state(key_name,ids) VALUES (?1,?2)
         ON CONFLICT(key_name) DO UPDATE SET ids=excluded.ids WHERE NOT ?3",
@@ -143,16 +144,16 @@ pub async fn backup_library(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn choose_backup() -> Option<PathBuf> {
+pub(crate) fn choose_folder(importing: bool) -> Option<PathBuf> {
     use std::ffi::{CStr, c_char};
     use std::os::unix::ffi::OsStrExt;
     unsafe extern "C" {
-        fn am_choose_backup() -> *mut c_char;
+        fn am_choose_folder(importing: i32) -> *mut c_char;
         fn am_free_path(path: *mut c_char);
     }
-    // AppKit returns a strdup copy, or null if either dialog was cancelled.
+    // AppKit returns a strdup copy, or null if the user cancelled.
     unsafe {
-        let path = am_choose_backup();
+        let path = am_choose_folder(importing as i32);
         if path.is_null() {
             return None;
         }
@@ -163,14 +164,14 @@ fn choose_backup() -> Option<PathBuf> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn choose_backup() -> Option<PathBuf> {
+pub(crate) fn choose_folder(importing: bool) -> Option<PathBuf> {
     None
 }
 
 #[tauri::command]
 pub async fn restore_library(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(source) = choose_backup() else {
+        let Some(source) = choose_folder(false) else {
             return Ok(None);
         };
         let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
@@ -210,8 +211,8 @@ fn restore(
 
     // Import values only. Never install a backup's schema, triggers or indexes.
     let mut rows =
-        input.prepare("SELECT id,name,series,source_url FROM stickers ORDER BY rowid")?;
-    let mut tags = input.prepare("SELECT sticker_id,tag FROM sticker_tags ORDER BY rowid")?;
+        input.prepare("SELECT id,name,series,source_url FROM stickers WHERE id NOT GLOB 'sample-*' ORDER BY rowid")?;
+    let mut tags = input.prepare("SELECT sticker_id,tag FROM sticker_tags WHERE sticker_id NOT GLOB 'sample-*' ORDER BY rowid")?;
     let mut state = input.prepare("SELECT key_name,ids FROM library_state")?;
     let safety = create_backup(live, root, downloads)
         .map_err(|e| format!("無法備份目前的貼圖庫，已停止還原：{e}"))?;
@@ -234,19 +235,13 @@ fn restore(
             if name.trim().is_empty() || series.trim().is_empty() {
                 return Err("備份缺少貼圖名稱或系列".into());
             }
-            if !id
-                .strip_prefix("sample-")
-                .and_then(|n| n.parse::<u8>().ok())
-                .is_some_and(|n| n < 12 && id == format!("sample-{n}"))
-            {
-                let (path, bytes) = verified_image(&images, &id)?;
-                let dest = files.join(path.file_name().unwrap());
-                if dest.exists() {
-                    verified_image(&files, &id)?;
-                } else {
-                    let (_, saved) = crate::library::store(files.clone(), &bytes)?;
-                    added.push(saved);
-                }
+            let (path, bytes) = verified_image(&images, &id)?;
+            let dest = files.join(path.file_name().unwrap());
+            if dest.exists() {
+                verified_image(&files, &id)?;
+            } else {
+                let (_, saved) = crate::library::store(files.clone(), &bytes)?;
+                added.push(saved);
             }
             tx.execute(
                 "INSERT INTO stickers(id,name,series,source_url) VALUES(?1,?2,?3,?4)",
@@ -297,7 +292,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let conn = Connection::open_in_memory().unwrap();
         crate::library::setup(&conn).unwrap();
-        let bytes = include_bytes!("../../public/moods/1.gif");
+        let bytes = include_bytes!("../icons/32x32.png");
         let (id, path) = crate::library::store(dir.join("stickers"), bytes).unwrap();
         conn.execute(
             "INSERT INTO stickers(id,name,series) VALUES(?1,'早安','咖波')",
@@ -309,6 +304,13 @@ mod tests {
         for key in ["stars", "recent", "removed"] {
             preference(&conn, key, std::slice::from_ref(&id), true).unwrap();
         }
+        // Simulate a legacy backup with a customized sample and stale list entries.
+        conn.execute_batch(
+            "INSERT INTO stickers(id,name,series) VALUES('sample-1','舊範例','舊系列');
+        INSERT INTO sticker_tags VALUES('sample-1','舊標籤');
+        UPDATE library_state SET ids=json_insert(ids,'$[#]','sample-1');",
+        )
+        .unwrap();
         let dir2 = create_backup(&conn, &dir, &dir).unwrap();
         let target = dir.join("target");
         fs::create_dir(&target).unwrap();
@@ -330,6 +332,13 @@ mod tests {
         };
         assert_eq!(names(&old), "原本");
         assert_eq!(names(&restored), "早安");
+        assert_eq!(
+            restored
+                .query_row("SELECT COUNT(*) FROM sticker_tags", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
         assert_eq!(
             fs::read(sticker_path(&target.join("stickers"), &id)).unwrap(),
             bytes

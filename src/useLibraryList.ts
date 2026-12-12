@@ -35,8 +35,11 @@ export function useLibraryList(key: "stars" | "recent" | "removed") {
     if (!ready) throw new Error("尚未讀取貼圖紀錄");
     if (isTauri())
       await invoke("library_state", { key, ids, initialize: false });
-    else localStorage.setItem(key, JSON.stringify(ids));
+    sync(ids);
+  }
+  function sync(ids: string[]) {
+    if (!isTauri()) localStorage.setItem(key, JSON.stringify(ids));
     set(ids);
   }
-  return { value, write, ready, error };
+  return { value, write, sync, ready, error };
 }

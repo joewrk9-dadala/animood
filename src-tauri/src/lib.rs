@@ -1,4 +1,5 @@
 mod backup;
+mod batch;
 mod convert;
 mod library;
 use tauri::{Emitter, Manager};
@@ -37,23 +38,6 @@ fn copy_url(_: &std::path::Path) -> Result<isize, String> {
 
 #[tauri::command]
 fn copy_sticker(app: tauri::AppHandle, id: String) -> Result<isize, String> {
-    if let Some(index) = id
-        .strip_prefix("sample-")
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n < 12)
-    {
-        let sample = app
-            .asset_resolver()
-            .get(format!("moods/{index}.gif"))
-            .ok_or("找不到範例貼圖")?;
-        let folder = app
-            .path()
-            .app_cache_dir()
-            .map_err(|e| e.to_string())?
-            .join("clipboard");
-        let (_, path) = library::store(folder, sample.bytes())?;
-        return copy_url(&path);
-    }
     if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("貼圖編號無效".into());
     }
@@ -136,6 +120,14 @@ fn show_picker(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("import")) {
+        if let Err(error) = batch::cli(args.map(std::path::PathBuf::from).collect()) {
+            eprintln!("匯入失敗：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         // Handle repeat launches before registering the global shortcut.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -179,8 +171,10 @@ pub fn run() {
             copy_sticker,
             configure_paste,
             paste_original,
+            batch::import_packs,
             library::import_sticker,
             library::save_stickers,
+            library::delete_stickers,
             backup::library_state,
             backup::open_library,
             backup::backup_library,
@@ -203,8 +197,8 @@ fn roundtrip_gif_on_private_pasteboard() {
     use objc2_app_kit::NSPasteboard;
     use objc2_foundation::NSString;
     let dir = std::env::temp_dir().join(format!("animood 測試-{}", std::process::id()));
-    let bytes = include_bytes!("../../public/moods/0.gif");
-    let (_, path) = library::store(dir.clone(), bytes).unwrap();
+    let bytes = convert::normalize(include_bytes!("../../tests/mood.png")).unwrap();
+    let (_, path) = library::store(dir.clone(), &bytes).unwrap();
     let board = NSPasteboard::pasteboardWithUniqueName();
     write_file_url(&board, &path).unwrap();
     let value = board

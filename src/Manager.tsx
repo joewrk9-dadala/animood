@@ -1,41 +1,25 @@
 import { useState, useEffect, useRef } from "react";
-import {
-  ArrowLeft,
-  Archive,
-  RotateCcw,
-  Check,
-  Search,
-  Pencil,
-} from "lucide-react";
+import { ArrowLeft, Trash2, Check, Search, Pencil } from "lucide-react";
 import { matches, parseTags, saveMetadata, type Sticker } from "./library";
 import "./Manager.css";
 
 type Props = {
   items: Sticker[];
-  removed: string[];
-  setRemoved: (ids: string[]) => Promise<void>;
+  onDelete: (ids: string[]) => Promise<boolean>;
   reload: () => void;
   close: () => void;
 };
 
-export default function Manager({
-  items,
-  removed,
-  setRemoved,
-  reload,
-  close,
-}: Props) {
-  const [trash, viewTrash] = useState(false);
+export default function Manager({ items, onDelete, reload, close }: Props) {
   const [group, choose] = useState("");
   const [text, search] = useState("");
   const [selection, select] = useState<string[]>([]);
-  const [dialog, show] = useState(false);
+  const [dialog, show] = useState<"edit" | "delete" | null>(null);
   const [busy, wait] = useState(false);
   const [notice, tell] = useState("");
   const modal = useRef<HTMLDialogElement>(null);
-  const library = items.filter((s) => removed.includes(s.id) === trash);
-  const groups = [...new Set(library.map((s) => s.pack))];
-  const visible = library.filter(
+  const groups = [...new Set(items.map((s) => s.pack))];
+  const visible = items.filter(
     (s) => (!group || s.pack === group) && matches(s, text),
   );
   const picked = visible.filter((s) => selection.includes(s.id));
@@ -71,19 +55,22 @@ export default function Manager({
       wait(false);
     }
   }
-  function archive() {
+  function confirmDelete() {
+    const ids = picked.map((s) => s.id);
     void task(async () => {
-      const ids = picked.map((s) => s.id);
-      await setRemoved(
-        trash
-          ? removed.filter((id) => !ids.includes(id))
-          : [...removed, ...ids],
-      );
-      reset();
+      const complete = await onDelete(ids);
+      show(null);
+      clear();
+      if (
+        items
+          .filter((item) => item.pack === group)
+          .every((item) => ids.includes(item.id))
+      )
+        choose("");
       tell(
-        trash
-          ? "已還原 " + ids.length + " 張"
-          : "已移除 " + ids.length + " 張，可從「已移除」還原",
+        complete
+          ? "已永久刪除 " + ids.length + " 張貼圖"
+          : "已刪除紀錄，但部分檔案未能清除",
       );
     });
   }
@@ -113,7 +100,7 @@ export default function Manager({
               : [...new Set([...item.tags, ...tags])],
         })),
       );
-      show(false);
+      show(null);
       reset();
       reload();
       tell("已更新 " + picked.length + " 張貼圖");
@@ -155,26 +142,7 @@ export default function Manager({
         </select>
       </section>
       <nav>
-        <button
-          aria-pressed={!trash}
-          onClick={() => {
-            reset();
-            viewTrash(false);
-          }}
-        >
-          貼圖庫{" "}
-          {items.length -
-            removed.filter((id) => items.some((s) => s.id === id)).length}
-        </button>
-        <button
-          aria-pressed={trash}
-          onClick={() => {
-            reset();
-            viewTrash(true);
-          }}
-        >
-          已移除 {items.filter((s) => removed.includes(s.id)).length}
-        </button>
+        <small>貼圖庫 · {visible.length} 張</small>
         <button
           className="selectAll"
           disabled={!visible.length || busy}
@@ -216,13 +184,7 @@ export default function Manager({
           );
         })}
         {!visible.length && (
-          <p>
-            {text || group
-              ? "沒有符合的貼圖"
-              : trash
-                ? "還沒有移除的貼圖"
-                : "貼圖庫是空的"}
-          </p>
+          <p>{text || group ? "沒有符合的貼圖" : "貼圖庫是空的"}</p>
         )}
       </article>
       {notice && !dialog && (
@@ -232,35 +194,27 @@ export default function Manager({
       )}
       <footer>
         <span>已選 {picked.length} 張</span>
-        {!trash && (
-          <button
-            disabled={!picked.length || busy}
-            className="change"
-            onClick={() => {
-              tell("");
-              show(true);
-            }}
-          >
-            <Pencil size={14} />
-            {single ? "編輯" : "批次編輯"}
-          </button>
-        )}
         <button
-          className={trash ? "change" : "remove"}
           disabled={!picked.length || busy}
-          onClick={archive}
+          className="change"
+          onClick={() => {
+            tell("");
+            show("edit");
+          }}
         >
-          {trash ? (
-            <>
-              <RotateCcw size={15} />
-              還原
-            </>
-          ) : (
-            <>
-              <Archive size={15} />
-              移除
-            </>
-          )}
+          <Pencil size={14} />
+          {single ? "編輯" : "批次編輯"}
+        </button>
+        <button
+          className="remove"
+          disabled={!picked.length || busy}
+          onClick={() => {
+            tell("");
+            show("delete");
+          }}
+        >
+          <Trash2 size={15} />
+          刪除
         </button>
       </footer>
       {dialog && (
@@ -269,78 +223,116 @@ export default function Manager({
           onCancel={(e) => {
             e.preventDefault();
             if (!busy) {
-              show(false);
+              show(null);
               tell("");
             }
           }}
         >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              update(new FormData(e.currentTarget));
-            }}
-          >
-            <h3>編輯 {picked.length} 張貼圖</h3>
-            {single && (
-              <label>
-                名稱
-                <input required name="name" defaultValue={single.name} />
-              </label>
-            )}
-            <label>
-              系列
-              <input
-                name="pack"
-                required={!!single}
-                list="series"
-                placeholder="留空保留各自的系列"
-                defaultValue={single?.pack}
-              />
-            </label>
-            <datalist id="series">
-              {groups.map((g) => (
-                <option key={g} value={g} />
-              ))}
-            </datalist>
-            <label>
-              {single ? (
-                "標籤"
-              ) : (
-                <select name="action" aria-label="標籤操作">
-                  <option value="add">新增標籤</option>
-                  <option value="remove">移除標籤</option>
-                </select>
+          {dialog === "delete" ? (
+            <>
+              <h3>
+                永久刪除
+                {single
+                  ? "「" + single.name + "」"
+                  : "這 " + picked.length + " 張貼圖"}
+                ？
+              </h3>
+              <small>
+                會從貼圖庫刪除所選貼圖、標籤、收藏及最近使用紀錄。此操作無法復原，原始匯入來源檔案不受影響。
+              </small>
+              {notice && (
+                <div className="result" role="alert">
+                  {notice}
+                </div>
               )}
-              <input
-                name="tags"
-                defaultValue={single?.tags.join("、")}
-                placeholder="開心、早安"
-              />
-            </label>
-            <small>
-              {single ? "用逗號或空格分隔標籤" : "未指定的標籤會保留"}
-            </small>
-            {notice && (
-              <div role="status" className="result">
-                {notice}
-              </div>
-            )}
-            <section>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  show(false);
-                  tell("");
-                }}
-              >
-                取消
-              </button>
-              <button className="add" disabled={busy}>
-                儲存
-              </button>
-            </section>
-          </form>
+              <section>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    show(null);
+                    tell("");
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  className="remove"
+                  disabled={busy}
+                  onClick={confirmDelete}
+                >
+                  {busy ? "刪除中…" : "永久刪除"}
+                </button>
+              </section>
+            </>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                update(new FormData(e.currentTarget));
+              }}
+            >
+              <h3>編輯 {picked.length} 張貼圖</h3>
+              {single && (
+                <label>
+                  名稱
+                  <input required name="name" defaultValue={single.name} />
+                </label>
+              )}
+              <label>
+                系列
+                <input
+                  name="pack"
+                  required={!!single}
+                  list="series"
+                  placeholder="留空保留各自的系列"
+                  defaultValue={single?.pack}
+                />
+              </label>
+              <datalist id="series">
+                {groups.map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
+              <label>
+                {single ? (
+                  "標籤"
+                ) : (
+                  <select name="action" aria-label="標籤操作">
+                    <option value="add">新增標籤</option>
+                    <option value="remove">移除標籤</option>
+                  </select>
+                )}
+                <input
+                  name="tags"
+                  defaultValue={single?.tags.join("、")}
+                  placeholder="開心、早安"
+                />
+              </label>
+              <small>
+                {single ? "用逗號或空格分隔標籤" : "未指定的標籤會保留"}
+              </small>
+              {notice && (
+                <div role="status" className="result">
+                  {notice}
+                </div>
+              )}
+              <section>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    show(null);
+                    tell("");
+                  }}
+                >
+                  取消
+                </button>
+                <button className="add" disabled={busy}>
+                  儲存
+                </button>
+              </section>
+            </form>
+          )}
         </dialog>
       )}
     </main>

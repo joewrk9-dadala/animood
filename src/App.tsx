@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { delMany } from "idb-keyval";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -9,6 +10,7 @@ import {
   Clock3,
   Heart,
   Pin,
+  FolderPlus,
   Plus,
   Search,
   X,
@@ -115,6 +117,39 @@ export default function App() {
   }, [direct]);
   const file = useRef<HTMLInputElement>(null);
   const [revision, refresh] = useState(0);
+  const [importing, setImporting] = useState(false);
+  // CLI imports commit independently while the picker may be hidden.
+  useEffect(() => {
+    if (!panel) return;
+    const reload = () => refresh((r) => r + 1);
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, []);
+  async function importPacks() {
+    setBusy(true);
+    setImporting(true);
+    notify("");
+    try {
+      const report = await invoke<{
+        packs: number;
+        added: number;
+        skipped: number;
+      } | null>("import_packs");
+      if (!report) return;
+      refresh((r) => r + 1);
+      select("全部");
+      choose("");
+      search("");
+      notify(
+        `已處理 ${report.packs} 包，新增 ${report.added} 張，略過重複 ${report.skipped} 張`,
+      );
+    } catch (error) {
+      notify("匯入失敗，" + String(error));
+    } finally {
+      setImporting(false);
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     let disposed = false;
     let loaded: Sticker[] = [];
@@ -206,7 +241,7 @@ export default function App() {
         notify(
           n
             ? "已匯入 " + n + " 張，略過 " + (files.length - n) + " 張"
-            : "請檢查重複檔案、已移除貼圖或圖片格式",
+            : "請檢查檔案是否重複或圖片格式是否支援",
         );
         if (!n) return;
       }
@@ -279,9 +314,21 @@ export default function App() {
   if (page === "manager")
     return (
       <Manager
-        items={items}
-        removed={archive.value}
-        setRemoved={archive.write}
+        items={all}
+        onDelete={async (ids) => {
+          const selected = new Set(ids);
+          const keep = (id: string) => !selected.has(id);
+          const complete = panel
+            ? await invoke<boolean>("delete_stickers", { ids })
+            : true;
+          if (!panel) await delMany(ids.flatMap((id) => [id, "meta:" + id]));
+          stars.sync(favorites.filter(keep));
+          history.sync(recent.filter(keep));
+          archive.sync(archive.value.filter(keep));
+          save((current) => current.filter((item) => keep(item.id)));
+          refresh((r) => r + 1);
+          return complete;
+        }}
         reload={() => refresh((r) => r + 1)}
         close={() => {
           choose("");
@@ -389,6 +436,18 @@ export default function App() {
             e.target.value = "";
           }}
         />
+        {panel && (
+          <button
+            className="importPack"
+            title="批次匯入貼圖包資料夾"
+            aria-label="批次匯入貼圖包資料夾"
+            disabled={busy || !ready}
+            onClick={importPacks}
+          >
+            <FolderPlus size={17} />
+            {importing ? "處理中" : "貼圖包"}
+          </button>
+        )}
         <button
           className="add"
           title="匯入 PNG、APNG 或 GIF"
@@ -491,7 +550,7 @@ export default function App() {
           </p>
         )}
       </article>
-      <footer role="status">
+      <footer role="status" title={notice}>
         {notice?.startsWith("已") ? (
           <Check size={15} />
         ) : direct && panel ? (
@@ -501,7 +560,9 @@ export default function App() {
         )}
         {(stars.error || archive.error || history.error
           ? "無法載入貼圖紀錄，請重新啟動"
-          : notice) ||
+          : importing
+            ? "正在讀取貼圖包，請稍候…"
+            : notice) ||
           (!panel ? (
             "網頁預覽 · 點選下載原檔"
           ) : !direct ? (

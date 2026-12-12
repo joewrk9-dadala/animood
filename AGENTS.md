@@ -6,14 +6,14 @@ Animood is a floating macOS sticker picker built with Tauri 2 and React 19.
 
 - `src/` contains the TypeScript frontend. Start with `App.tsx` for the picker, `Manager.tsx` for bulk edits, and `library.ts` for library access and search.
 - `src-tauri/src/` contains Rust modules for SQLite storage, image conversion, and backups. `insert.m` handles native macOS insertion. Browser previews use a separate IndexedDB library.
-- `public/moods/` holds bundled GIFs. Regenerate them with `python3 scripts/moods.py` using Pillow and FFmpeg. Edit source assets outside the generated `dist/` directory.
+- `public/` holds the app icon. Sticker images come from user imports. Edit source assets outside the generated `dist/` directory.
 
 ## Build and Development
 
 Install Node.js 22.18 or later, stable Rust, and Xcode Command Line Tools. Run these commands from the repository root.
 
 1. `npm ci` installs dependencies from the lockfile.
-2. `npm run build` type-checks TypeScript and builds the frontend. Run it before desktop development so the app can copy bundled stickers from `dist/`.
+2. `npm run build` type-checks TypeScript and builds the frontend.
 3. `npm run tauri dev` launches the desktop app.
 
 Use `npm run dev` for browser preview. Stop one development server before starting the other because both use port 1420.

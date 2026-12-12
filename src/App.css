@@ -186,6 +186,22 @@ input {
 input::placeholder {
   color: var(--muted);
 }
+.importPack {
+  height: 39px;
+  padding: 0 10px;
+  gap: 5px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.importPack:disabled {
+  opacity: 0.65;
+}
+main > footer[role="status"] {
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
 .add {
   height: 39px;
   width: 39px;

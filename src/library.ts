@@ -10,31 +10,6 @@ export type Metadata = {
   gif?: boolean;
 };
 export type Sticker = Metadata & { src: string };
-const moods = [
-  "開心 哈哈 熊",
-  "喜歡 愛心 花",
-  "驚訝 機器人",
-  "睡覺 晚安",
-  "加油 熊",
-  "微笑 花",
-  "發呆 機器人",
-  "眨眼 可愛",
-  "哭哭 熊",
-  "滿足 花",
-  "愛心 機器人",
-  "驚訝 哇",
-];
-const samples: Sticker[] =
-  "開心 喜歡 驚訝 睏了 加油 微笑 發呆 眨眼 難過 滿足 心動 哇"
-    .split(" ")
-    .map((name, i) => ({
-      name,
-      id: "sample-" + i,
-      src: "/moods/" + i + ".gif",
-      gif: true,
-      pack: "小心情",
-      tags: moods[i].split(" "),
-    }));
 
 export function parseTags(text: string) {
   return [
@@ -54,13 +29,13 @@ export function matches(item: Metadata, text: string) {
   return parseTags(text.toLowerCase()).every((word) => haystack.includes(word));
 }
 export async function loadLibrary() {
-  const all = new Map(samples.map((s) => [s.id, s]));
+  const all = new Map<string, Sticker>();
   const native = isTauri();
   const files = native ? [] : await entries<string, File | Metadata>();
   const rows = native
     ? await invoke<Metadata[]>("list_stickers")
     : files.flatMap(([, v]) => (v instanceof File ? [] : [v]));
-  const dir = native ? await appDataDir() : "";
+  const dir = native ? await join(await appDataDir(), "stickers") : "";
   for (const [id, v] of files) {
     if (v instanceof File)
       all.set(id, {
@@ -76,9 +51,7 @@ export async function loadLibrary() {
     const src =
       all.get(data.id)?.src ??
       (native
-        ? convertFileSrc(
-            await join(dir, "stickers", data.id + (data.gif ? ".gif" : ".png")),
-          )
+        ? convertFileSrc(dir + "/" + data.id + (data.gif ? ".gif" : ".png"))
         : null);
     if (src)
       all.set(data.id, {
