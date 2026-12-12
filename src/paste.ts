@@ -12,6 +12,14 @@ export function pasteMessage(status: number, key = "⌘ V") {
       return `找不到原視窗，已複製，請按 ${key} 貼上`;
     case 7:
       return `無法切回原視窗，已複製，請按 ${key} 貼上`;
+    case 8:
+      return `無法確認能否編輯，已複製，請按 ${key} 貼上`;
+    case 9:
+      return "欄位受保護或唯讀，已複製，未自動貼上";
+    case 10:
+      return "無法確認焦點屬於原視窗，已複製，未自動貼上";
+    case 11:
+      return `焦點未被辨識為輸入框，已複製，請按 ${key} 貼上`;
     default:
       return `無法插入，已複製，請按 ${key} 貼上`;
   }
