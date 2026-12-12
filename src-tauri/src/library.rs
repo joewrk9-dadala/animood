@@ -10,6 +10,8 @@ pub struct Metadata {
     name: String,
     pack: String,
     tags: Vec<String>,
+    #[serde(default)]
+    gif: bool,
 }
 
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -63,6 +65,7 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Metadata>> {
         let id: String = row.get(0)?;
         if items.last().is_none_or(|v| v.id != id) {
             items.push(Metadata {
+                gif: false,
                 id,
                 name: row.get(1)?,
                 pack: row.get(2)?,
@@ -78,7 +81,12 @@ fn load(conn: &Connection) -> rusqlite::Result<Vec<Metadata>> {
 
 #[tauri::command]
 pub fn list_stickers(app: tauri::AppHandle) -> Result<Vec<Metadata>, String> {
-    load(&database(&app)?).map_err(|e| e.to_string())
+    let mut items = load(&database(&app)?).map_err(|e| e.to_string())?;
+    let dir = root(&app)?.join("stickers");
+    for item in &mut items {
+        item.gif = dir.join(format!("{}.gif", item.id)).is_file();
+    }
+    Ok(items)
 }
 
 #[tauri::command]
@@ -99,14 +107,29 @@ pub fn save_stickers(app: tauri::AppHandle, items: Vec<Metadata>) -> Result<(), 
     save(&mut database(&app)?, &items).map_err(|e| e.to_string())
 }
 
+pub fn sticker_path(dir: &std::path::Path, id: &str) -> PathBuf {
+    let gif = dir.join(format!("{id}.gif"));
+    if gif.is_file() {
+        gif
+    } else {
+        dir.join(format!("{id}.png"))
+    }
+}
+
 pub fn store(dir: PathBuf, bytes: &[u8]) -> Result<(String, PathBuf), String> {
-    if bytes.len() < 33 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() > 8 * 1024 * 1024
-    {
-        return Err("請使用 8 MB 以內的 PNG".into());
+    let ext = if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
+        "gif"
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else {
+        return Err("無法辨識圖片".into());
+    };
+    if bytes.len() < 14 || bytes.len() > 8 * 1024 * 1024 {
+        return Err("貼圖大小超出限制".into());
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let id = format!("{:x}", Sha256::digest(bytes));
-    let path = dir.join(format!("{id}.png"));
+    let path = dir.join(format!("{id}.{ext}"));
     if !path.exists() {
         let temp = dir.join(format!("{id}.tmp"));
         std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
@@ -116,14 +139,20 @@ pub fn store(dir: PathBuf, bytes: &[u8]) -> Result<(String, PathBuf), String> {
 }
 
 #[tauri::command]
-pub fn import_png(
+pub async fn import_sticker(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("需要 PNG 原檔".into());
+        return Err("需要圖片原檔".into());
     };
-    Ok(store(root(&app)?.join("stickers"), bytes)?.0)
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let normalized = crate::convert::normalize(&bytes)?;
+        Ok(store(root(&app)?.join("stickers"), &normalized)?.0)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -134,6 +163,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         setup(&conn).unwrap();
         let mut item = Metadata {
+            gif: false,
             id: "sample-1".into(),
             name: "早安".into(),
             pack: "咖波".into(),

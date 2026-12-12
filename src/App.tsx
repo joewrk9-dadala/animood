@@ -20,7 +20,7 @@ import {
   matches,
   saveMetadata,
   loadLibrary,
-  importPng,
+  importStickers,
   type Sticker,
 } from "./library";
 import { pasteMessage } from "./paste.ts";
@@ -117,7 +117,7 @@ export default function App() {
         notify("已更新貼圖");
       } else {
         const files = draft.files ?? [];
-        const n = await importPng(files, pack, tags, all);
+        const n = await importStickers(files, pack, tags, all);
         notify(
           n
             ? "已匯入 " + n + " 張，略過 " + (files.length - n) + " 張"
@@ -140,8 +140,8 @@ export default function App() {
     setBusy(true);
     try {
       if (panel) {
-        const change = await invoke<number>("copy_png", { id: item.id });
-        if (!direct) notify("已複製原檔，請按 ⌘ V 貼上");
+        const change = await invoke<number>("copy_sticker", { id: item.id });
+        if (!direct) notify("已複製貼圖，請按 ⌘ V 貼上");
         else {
           const result = await invoke<number>("paste_original", {
             change,
@@ -152,7 +152,7 @@ export default function App() {
       } else {
         const link = document.createElement("a");
         link.href = item.src;
-        link.download = item.name + ".png";
+        link.download = item.name + (item.gif ? ".gif" : ".png");
         link.click();
         notify("已要求下載原檔");
       }
@@ -236,7 +236,7 @@ export default function App() {
           ref={file}
           type="file"
           multiple
-          accept=".png,.apng"
+          accept=".png,.apng,.gif"
           onChange={(e) => {
             if (e.target.files?.length)
               edit({ files: Array.from(e.target.files) });
@@ -245,7 +245,7 @@ export default function App() {
         />
         <button
           className="add"
-          title="匯入 PNG 或 APNG"
+          title="匯入 PNG、APNG 或 GIF"
           disabled={busy}
           onClick={() => file.current?.click()}
         >
@@ -332,7 +332,7 @@ export default function App() {
             {term || group
               ? "找不到符合的貼圖"
               : tab === "全部"
-                ? "點右上角 ＋ 匯入 PNG 或 APNG"
+                ? "點右上角 ＋ 匯入 PNG、APNG 或 GIF"
                 : tab === "最近"
                   ? "使用過的貼圖會出現在這裡"
                   : "點貼圖右上角的愛心加入收藏"}
@@ -351,7 +351,7 @@ export default function App() {
           (!panel ? (
             "網頁預覽 · 點選下載原檔"
           ) : !direct ? (
-            "點選複製原檔，再按 ⌘ V 貼上"
+            "點選複製貼圖，再按 ⌘ V 貼上"
           ) : allowed ? (
             "點選貼回原輸入框 · 會覆寫剪貼簿"
           ) : (

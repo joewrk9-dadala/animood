@@ -1,4 +1,5 @@
 """Generate original transparent APNG test stickers with Pillow."""
+import subprocess, tempfile
 from PIL import Image, ImageDraw
 from math import sin, cos, tau
 
@@ -57,6 +58,8 @@ def frame(i,t):
     else:arc(x,y+4,42,20,160)
     return im.rotate(6*sin(t+i),resample=Image.Resampling.BICUBIC).resize((160,160),Image.Resampling.LANCZOS)
 
-for i in range(12):
-    frames=[frame(i,tau*j/16) for j in range(16)]
-    frames[0].save(f'public/moods/{i}.png',save_all=True,append_images=frames[1:],duration=80,loop=0)
+with tempfile.TemporaryDirectory() as tmp:
+    for i in range(12):
+        frames=[frame(i,tau*j/16) for j in range(16)]
+        frames[0].save(f'{tmp}/{i}.png',save_all=True,append_images=frames[1:],duration=80,loop=0)
+    subprocess.run(['sh','scripts/gifs.sh',tmp],check=True)

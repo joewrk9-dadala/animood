@@ -1,3 +1,4 @@
+mod convert;
 mod library;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -34,7 +35,7 @@ fn copy_url(_: &std::path::Path) -> Result<isize, String> {
 }
 
 #[tauri::command]
-fn copy_png(app: tauri::AppHandle, id: String) -> Result<isize, String> {
+fn copy_sticker(app: tauri::AppHandle, id: String) -> Result<isize, String> {
     if let Some(index) = id
         .strip_prefix("sample-")
         .and_then(|s| s.parse::<usize>().ok())
@@ -42,7 +43,7 @@ fn copy_png(app: tauri::AppHandle, id: String) -> Result<isize, String> {
     {
         let sample = app
             .asset_resolver()
-            .get(format!("moods/{index}.png"))
+            .get(format!("moods/{index}.gif"))
             .ok_or("找不到範例貼圖")?;
         let folder = app
             .path()
@@ -59,8 +60,8 @@ fn copy_png(app: tauri::AppHandle, id: String) -> Result<isize, String> {
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?
-        .join("stickers")
-        .join(format!("{id}.png"));
+        .join("stickers");
+    let path = library::sticker_path(&path, &id);
     if !path.is_file() {
         return Err("貼圖原檔遺失".into());
     }
@@ -130,10 +131,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            copy_png,
+            copy_sticker,
             configure_paste,
             paste_original,
-            library::import_png,
+            library::import_sticker,
             library::save_stickers,
             library::list_stickers
         ])
@@ -152,11 +153,11 @@ pub fn run() {
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
-fn roundtrip_original_apng_on_private_pasteboard() {
+fn roundtrip_gif_on_private_pasteboard() {
     use objc2_app_kit::NSPasteboard;
     use objc2_foundation::NSString;
     let dir = std::env::temp_dir().join(format!("animood 測試-{}", std::process::id()));
-    let bytes = include_bytes!("../../public/moods/0.png");
+    let bytes = include_bytes!("../../public/moods/0.gif");
     let (_, path) = library::store(dir.clone(), bytes).unwrap();
     let board = NSPasteboard::pasteboardWithUniqueName();
     write_file_url(&board, &path).unwrap();

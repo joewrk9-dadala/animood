@@ -7,6 +7,7 @@ export type Metadata = {
   name: string;
   pack: string;
   tags: string[];
+  gif?: boolean;
 };
 export type Sticker = Metadata & { src: string };
 const moods = [
@@ -29,7 +30,8 @@ const samples: Sticker[] =
     .map((name, i) => ({
       name,
       id: "sample-" + i,
-      src: "/moods/" + i + ".png",
+      src: "/moods/" + i + ".gif",
+      gif: true,
       pack: "小心情",
       tags: moods[i].split(" "),
     }));
@@ -64,7 +66,8 @@ export async function loadLibrary() {
       all.set(id, {
         id,
         src: URL.createObjectURL(v),
-        name: v.name.replace(/\.(a?png)$/i, ""),
+        gif: v.type === "image/gif" || /\.gif$/i.test(v.name),
+        name: v.name.replace(/\.(a?png|gif)$/i, ""),
         pack: "我的貼圖",
         tags: [],
       });
@@ -73,9 +76,16 @@ export async function loadLibrary() {
     const src =
       all.get(data.id)?.src ??
       (native
-        ? convertFileSrc(await join(dir, "stickers", data.id + ".png"))
+        ? convertFileSrc(
+            await join(dir, "stickers", data.id + (data.gif ? ".gif" : ".png")),
+          )
         : null);
-    if (src) all.set(data.id, { ...data, src });
+    if (src)
+      all.set(data.id, {
+        ...data,
+        src,
+        gif: all.get(data.id)?.gif ?? data.gif,
+      });
   }
   return Array.from(all.values());
 }
@@ -84,7 +94,7 @@ export async function saveMetadata(items: Metadata[]) {
   if (isTauri()) await invoke("save_stickers", { items });
   else await setMany(items.map((item) => ["meta:" + item.id, item]));
 }
-export async function importPng(
+export async function importStickers(
   files: File[],
   pack: string,
   tags: string[],
@@ -92,10 +102,17 @@ export async function importPng(
 ) {
   const accepted = new Map<string, File>();
   for (const file of files) {
-    if (file.size > 8 * 1024 * 1024 || file.size < 33) continue;
+    if (file.size > 8 * 1024 * 1024 || file.size < 14) continue;
     const bytes = await file.arrayBuffer();
     const header = new DataView(bytes);
-    if (
+    const gif =
+      header.getUint32(0) === 0x47494638 &&
+      [0x3961, 0x3761].includes(header.getUint16(4));
+    if (gif) {
+      if (header.getUint16(6, true) > 4096 || header.getUint16(8, true) > 4096)
+        continue;
+    } else if (
+      file.size < 33 ||
       header.getUint32(0) !== 0x89504e47 ||
       header.getUint32(4) !== 0x0d0a1a0a ||
       header.getUint32(16) > 4096 ||
@@ -112,19 +129,21 @@ export async function importPng(
       URL.revokeObjectURL(img.src);
     }
     const id = isTauri()
-      ? await invoke<string>("import_png", new Uint8Array(bytes))
+      ? await invoke<string>("import_sticker", new Uint8Array(bytes)).catch(
+          () => "",
+        )
       : Array.from(
           new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
           (n) => n.toString(16).padStart(2, "0"),
         ).join("");
-    if (!existing.some((item) => item.id === id)) accepted.set(id, file);
+    if (id && !existing.some((item) => item.id === id)) accepted.set(id, file);
   }
   if (!accepted.size) return 0;
   if (!isTauri()) await setMany([...accepted]);
   await saveMetadata(
     [...accepted].map(([id, file]) => ({
       id,
-      name: file.name.replace(/\.(a?png)$/i, "") || "貼圖",
+      name: file.name.replace(/\.(a?png|gif)$/i, "") || "貼圖",
       pack,
       tags,
     })),
