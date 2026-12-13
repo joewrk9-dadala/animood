@@ -30,7 +30,8 @@ import {
 import { pasteMessage } from "./paste.ts";
 import "@fontsource/fredoka/latin-600.css";
 import "./App.css";
-import SettingsPage, { type Theme } from "./Settings";
+import SettingsPage from "./Settings";
+import { type Config, saveConfig } from "./config";
 import FloatingIcon from "./FloatingIcon";
 import { watchIdle } from "./idle";
 import Manager from "./Manager";
@@ -46,31 +47,41 @@ const tabs = [
   ["最近", Clock3],
   ["收藏", Heart],
 ] as const;
-function useStored<T>(key: string, initial: T) {
-  const [value, setValue] = useState<T>(
-    () => JSON.parse(localStorage.getItem(key) ?? "null") ?? initial,
-  );
-  useEffect(
-    () => localStorage.setItem(key, JSON.stringify(value)),
-    [key, value],
-  );
-  return [value, setValue] as const;
-}
 
-export default function App() {
+export default function App({
+  initial,
+  loadError,
+}: {
+  initial: Config;
+  loadError: string;
+}) {
+  const [config, setConfig] = useState(initial);
+  const [configError, setConfigError] = useState(loadError);
+  const {
+    pin: pinned,
+    theme,
+    transparency,
+    floating,
+    idleSeconds: seconds,
+    directPaste: direct,
+  } = config;
+  const writes = useRef(Promise.resolve());
+  useEffect(() => {
+    if (config === initial || loadError) return;
+    // Serialize saves so rapid slider changes cannot finish out of order.
+    writes.current = writes.current
+      .then(() => saveConfig(config))
+      .then(() => setConfigError(""))
+      .catch((error) => setConfigError(`設定檔儲存失敗，${error}`));
+  }, [config, initial, loadError]);
   const [tab, select] = useState<string>("全部");
   const [query, search] = useState("");
   const [draft, edit] = useState<Draft>();
   const [group, choose] = useState("");
   const [items, save] = useState<Sticker[]>([]);
-  const [pinned, pin] = useStored("pin", true);
-  const [transparency, setTransparency] = useStored("transparency", 0);
   const [page, navigate] = useState<"picker" | "settings" | "manager">(
     "picker",
   );
-  const [theme, setTheme] = useStored<Theme>("theme", "system");
-  const [floating, setFloating] = useStored("floating", false);
-  const [seconds, setSeconds] = useStored("idleSeconds", 5);
   const [compact, collapse] = useState(false);
   const [choosingFiles, setChoosingFiles] = useState(false);
   useEffect(() => {
@@ -90,7 +101,6 @@ export default function App() {
   const favorites = stars.value;
   const recent = history.value;
   const all = items.filter((item) => !archive.value.includes(item.id));
-  const [direct, setDirect] = useStored("directPaste", true);
   const [allowed, setAllowed] = useState(false);
   const [notice, notify] = useState(
     () => sessionStorage.getItem("restoreNotice") ?? "",
@@ -187,10 +197,10 @@ export default function App() {
     if (!panel) return;
     invoke("set_compact", { compact }).catch(() => {
       collapse(false);
-      setFloating(false);
+      setConfig((current) => ({ ...current, floating: false }));
       notify("無法調整視窗大小");
     });
-  }, [compact, setFloating]);
+  }, [compact]);
   useEffect(() => {
     if (!panel) return;
     const listener = panel.listen("expand-picker", () => {
@@ -304,14 +314,9 @@ export default function App() {
   if (page === "settings")
     return (
       <SettingsPage
-        theme={theme}
-        setTheme={setTheme}
-        transparency={transparency}
-        setTransparency={setTransparency}
-        floating={floating}
-        setFloating={setFloating}
-        seconds={seconds}
-        setSeconds={setSeconds}
+        config={config}
+        error={configError}
+        update={(patch) => setConfig((current) => ({ ...current, ...patch }))}
         close={() => navigate("picker")}
       />
     );
@@ -384,7 +389,7 @@ export default function App() {
               aria-pressed={direct}
               onClick={() => {
                 notify("");
-                setDirect(!direct);
+                setConfig((c) => ({ ...c, directPaste: !c.directPaste }));
               }}
             >
               {direct ? <Zap size={14} /> : <Copy size={14} />}
@@ -394,7 +399,7 @@ export default function App() {
               className={pinned ? "active" : ""}
               title={pinned ? "取消置頂" : "保持置頂"}
               aria-pressed={pinned}
-              onClick={() => pin(!pinned)}
+              onClick={() => setConfig((c) => ({ ...c, pin: !c.pin }))}
             >
               <Pin size={17} />
             </button>
@@ -556,7 +561,7 @@ export default function App() {
           </p>
         )}
       </article>
-      <footer role="status" title={notice}>
+      <footer role="status" title={notice || configError}>
         {notice?.startsWith("已") ? (
           <Check size={15} />
         ) : direct && panel ? (
@@ -569,6 +574,7 @@ export default function App() {
           : importing
             ? "正在讀取貼圖包，請稍候…"
             : notice) ||
+          (configError && "設定未儲存，請查看設定頁面") ||
           (!panel ? (
             "網頁預覽 · 點選下載原檔"
           ) : !direct ? (

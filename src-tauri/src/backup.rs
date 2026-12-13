@@ -292,6 +292,23 @@ fn restore(
 mod tests {
     use super::*;
     #[test]
+    fn library_backups_leave_config_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::library::setup(&db).unwrap();
+        let local = home.path().join("config.json");
+        fs::write(&local, r#"{"theme":"dark"}"#).unwrap();
+        let backup = create_backup(&db, home.path(), downloads.path()).unwrap();
+        let extra = backup.join("config.json");
+        assert!(!extra.exists());
+        fs::write(extra, r#"{"theme":"light"}"#).unwrap();
+        let safety = restore(&mut db, home.path(), &backup, home.path()).unwrap();
+        assert!(!safety.join("config.json").exists());
+        assert_eq!(fs::read_to_string(local).unwrap(), r#"{"theme":"dark"}"#);
+    }
+
+    #[test]
     fn portable_snapshot() {
         let dir = std::env::temp_dir().join(format!(
             "animood-backup-{}-{}",

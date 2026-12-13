@@ -1,5 +1,6 @@
 mod backup;
 mod batch;
+mod config;
 mod convert;
 mod library;
 #[cfg(windows)]
@@ -212,6 +213,8 @@ pub fn run() {
             library::import_sticker,
             library::save_stickers,
             library::delete_stickers,
+            config::load_config,
+            config::save_config,
             backup::library_state,
             backup::open_library,
             backup::backup_library,

@@ -98,7 +98,13 @@ Animood 同時只會執行一個實例。切換版本或更新前，請先完全
 | macOS | `~/Library/Application Support/app.animood.desktop` |
 | Windows | `%APPDATA%\app.animood.desktop` |
 
-桌面版以貼圖內容的 SHA-256 作為檔名及資料庫識別碼。請勿重新命名 `stickers/` 內的圖片。名稱、系列與標籤由 `stickers` 和 `sticker_tags` 管理。收藏、最近使用和已移除紀錄由 `library_state` 管理。舊版資料庫缺少這些紀錄時，會從 WebView 的 `localStorage` 帶入。置頂和插入偏好留在本機。
+桌面版以貼圖內容的 SHA-256 作為檔名及資料庫識別碼。請勿重新命名 `stickers/` 內的圖片。名稱、系列與標籤由 `stickers` 和 `sticker_tags` 管理。收藏、最近使用和已移除紀錄由 `library_state` 管理。舊版資料庫缺少這些紀錄時，會從 WebView 的 `localStorage` 帶入。
+
+### 應用程式設定
+
+桌面版將外觀、視窗透明度、置頂、直接插入、閒置收合與收合秒數存入 `animood.sqlite3` 旁的 `config.json`。首次啟動時若沒有設定檔，會從舊版的本機偏好建立。之後修改設定會自動儲存，更新程式時會沿用同一份檔案。
+
+「建立備份」和「從備份還原」只處理貼圖庫。若要手動搬移設定，請從「設定 → 資料夾與備份 → 儲存資料夾」找到 `config.json`，完全結束目標電腦上的 Animood 後，將檔案複製到該電腦的貼圖庫目錄，再重新啟動。
 
 ## 開發
 

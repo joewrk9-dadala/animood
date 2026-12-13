@@ -6,33 +6,18 @@ import {
   HardDriveDownload,
   RotateCcw,
 } from "lucide-react";
+import { type Config, idleOptions } from "./config";
 import "./Settings.css";
 
-export type Theme = "system" | "light" | "dark";
-
 type Props = {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  transparency: number;
-  setTransparency: (value: number) => void;
-  floating: boolean;
-  setFloating: (value: boolean) => void;
-  seconds: number;
-  setSeconds: (value: number) => void;
+  config: Config;
+  update: (patch: Partial<Config>) => void;
+  error: string;
   close: () => void;
 };
 
-export default function Settings({
-  theme,
-  setTheme,
-  transparency,
-  setTransparency,
-  floating,
-  setFloating,
-  seconds,
-  setSeconds,
-  close,
-}: Props) {
+export default function Settings({ config, update, error, close }: Props) {
+  const { theme, transparency, floating, idleSeconds: seconds } = config;
   const [busy, wait] = useState(false);
   const [notice, tell] = useState("");
   useEffect(() => {
@@ -71,11 +56,14 @@ export default function Settings({
         <strong>設定</strong>
       </header>
       <div className="preferences">
+        {error && <small role="alert">{error}</small>}
         <label>
           外觀
           <select
             value={theme}
-            onChange={(e) => setTheme(e.target.value as Theme)}
+            onChange={(e) =>
+              update({ theme: e.target.value as Config["theme"] })
+            }
           >
             <option value="system">跟隨系統</option>
             <option value="light">淺色</option>
@@ -93,7 +81,9 @@ export default function Settings({
                 value={transparency}
                 aria-label="視窗透明度"
                 aria-valuetext={transparency + "%"}
-                onChange={(e) => setTransparency(e.target.valueAsNumber)}
+                onChange={(e) =>
+                  update({ transparency: e.target.valueAsNumber })
+                }
               />
               <output>{transparency}%</output>
             </label>
@@ -104,7 +94,7 @@ export default function Settings({
                 type="checkbox"
                 role="switch"
                 checked={floating}
-                onChange={(e) => setFloating(e.target.checked)}
+                onChange={(e) => update({ floating: e.target.checked })}
               />
             </label>
             <label>
@@ -112,9 +102,11 @@ export default function Settings({
               <select
                 disabled={!floating}
                 value={seconds}
-                onChange={(e) => setSeconds(Number(e.target.value))}
+                onChange={(e) =>
+                  update({ idleSeconds: Number(e.target.value) })
+                }
               >
-                {[3, 5, 10, 15, 20, 30, 45, 60, 90, 120].map((n) => (
+                {idleOptions.map((n) => (
                   <option key={n} value={n}>
                     {n} 秒
                   </option>
