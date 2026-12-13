@@ -2,14 +2,13 @@ use std::{
     ffi::{OsString, c_void},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 use tauri::{LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 
 unsafe extern "C" {
     fn am_copy_file(owner: *mut c_void, path: *const u16) -> u32;
     fn am_install(owner: *mut c_void);
-    fn am_install_tray(owner: *mut c_void, action: extern "C" fn(i32));
     fn am_tray_ready(owner: *mut c_void) -> i32;
     fn am_tray_balloon(owner: *mut c_void);
     fn am_configure(enabled: i32) -> i32;
@@ -37,23 +36,8 @@ pub fn copy(app: &tauri::AppHandle, path: &Path) -> Result<isize, String> {
 }
 
 pub fn install(app: &tauri::AppHandle) {
-    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
-    extern "C" fn tray_action(quit: i32) {
-        if let Some(app) = APP.get() {
-            if quit != 0 {
-                app.exit(0);
-            } else {
-                crate::show_picker(app);
-            }
-        }
-    }
-
     if let Some(handle) = owner(app) {
-        APP.get_or_init(|| app.clone());
-        unsafe {
-            am_install(handle);
-            am_install_tray(handle, tray_action);
-        }
+        unsafe { am_install(handle) };
     }
 }
 

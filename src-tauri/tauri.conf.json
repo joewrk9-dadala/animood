@@ -19,6 +19,8 @@
         "minWidth": 350,
         "minHeight": 380,
         "alwaysOnTop": true,
+        "visible": false,
+        "skipTaskbar": true,
         "center": true,
         "decorations": false,
         "acceptFirstMouse": true,

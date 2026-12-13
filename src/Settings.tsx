@@ -87,6 +87,20 @@ export default function Settings({ config, update, error, close }: Props) {
               />
               <output>{transparency}%</output>
             </label>
+            <label>
+              遊戲或全螢幕時自動隱藏
+              <input
+                type="checkbox"
+                role="switch"
+                checked={config.autoHideFullscreen}
+                onChange={(e) =>
+                  update({ autoHideFullscreen: e.target.checked })
+                }
+              />
+            </label>
+            <small>
+              偵測到遊戲或全螢幕播放時，暫時隱藏面板和懸浮圖示。結束後恢復原狀。
+            </small>
             <h3>懸浮圖示</h3>
             <label>
               閒置時縮成懸浮圖示

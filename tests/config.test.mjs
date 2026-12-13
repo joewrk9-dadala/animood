@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig, readLegacy, saveConfig } from "../src/config.ts";
 
-test("移轉六項偏好，保留關閉選項，不含貼圖庫紀錄", () => {
+test("移轉應用程式偏好，保留關閉選項，不含貼圖庫紀錄", () => {
   const saved = {
     theme: "dark",
     transparency: 65,
     pin: false,
     directPaste: false,
     floating: true,
+    autoHideFullscreen: false,
     idleSeconds: 30,
   };
   const values = { ...saved, stars: ["id"], recent: ["id"] };
@@ -31,6 +32,7 @@ test("個別損壞的舊設定使用預設值，不影響其他偏好", () => {
     pin: false,
     directPaste: true,
     floating: false,
+    autoHideFullscreen: true,
     idleSeconds: 5,
   });
 });
@@ -76,7 +78,13 @@ test("桌面版先查設定檔，只有缺少時才讀舊偏好，之後只寫�
   assert.equal(calls[0], "load_config");
   assert.equal(calls.at(-1), "save_config");
   calls.length = 0;
-  await saveConfig({ ...first.config, theme: "light" });
-  assert.equal((await loadConfig()).config.theme, "light");
+  await saveConfig({
+    ...first.config,
+    theme: "light",
+    autoHideFullscreen: false,
+  });
+  const reloaded = await loadConfig();
+  assert.equal(reloaded.config.theme, "light");
+  assert.equal(reloaded.config.autoHideFullscreen, false);
   assert.deepEqual(calls, ["save_config", "load_config"]);
 });

@@ -8,6 +8,7 @@ export type Config = {
   pin: boolean;
   directPaste: boolean;
   floating: boolean;
+  autoHideFullscreen: boolean;
   idleSeconds: number;
 };
 
@@ -36,6 +37,7 @@ export function readLegacy(storage?: Pick<Storage, "getItem">): Config {
     pin: read("pin") !== false,
     directPaste: read("directPaste") !== false,
     floating: read("floating") === true,
+    autoHideFullscreen: read("autoHideFullscreen") !== false,
     idleSeconds:
       typeof seconds === "number" && idleOptions.includes(seconds)
         ? seconds

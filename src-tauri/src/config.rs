@@ -21,6 +21,7 @@ pub struct Config {
     pin: bool,
     direct_paste: bool,
     floating: bool,
+    auto_hide_fullscreen: bool,
     idle_seconds: u8,
 }
 
@@ -32,6 +33,7 @@ impl Default for Config {
             pin: true,
             direct_paste: true,
             floating: false,
+            auto_hide_fullscreen: true,
             idle_seconds: 5,
         }
     }
@@ -122,6 +124,7 @@ mod tests {
             pin: false,
             direct_paste: false,
             floating: true,
+            auto_hide_fullscreen: false,
             idle_seconds: 30,
         };
         let first = initialize_if_missing(&dir, legacy).unwrap();
@@ -131,7 +134,7 @@ mod tests {
             json,
             serde_json::json!({
                 "theme":"dark", "transparency":50, "pin":false, "directPaste":false,
-                "floating":true, "idleSeconds":30
+                "floating":true, "autoHideFullscreen":false, "idleSeconds":30
             })
         );
         assert_eq!(

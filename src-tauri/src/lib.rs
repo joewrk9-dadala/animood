@@ -3,6 +3,8 @@ mod batch;
 mod config;
 mod convert;
 mod library;
+#[cfg(any(windows, target_os = "macos"))]
+mod tray;
 #[cfg(windows)]
 mod windows;
 use tauri::{Emitter, Manager};
@@ -125,6 +127,10 @@ fn set_appearance(window: tauri::WebviewWindow, transparency: u8) -> Result<(), 
 
 #[tauri::command]
 fn set_compact(window: tauri::WebviewWindow, compact: bool) -> Result<(), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    if tray::hidden() {
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         let handle = window.ns_window().map_err(|e| e.to_string())?;
@@ -132,6 +138,8 @@ fn set_compact(window: tauri::WebviewWindow, compact: bool) -> Result<(), String
     }
     #[cfg(windows)]
     windows::compact(&window, compact).map_err(|e| e.to_string())?;
+    #[cfg(any(windows, target_os = "macos"))]
+    tray::record_compact(compact);
     Ok(())
 }
 
@@ -143,8 +151,17 @@ fn hide_panel(window: tauri::WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn watch_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    tray::watch(&window, enabled)?;
+    Ok(())
+}
+
 fn show_picker(app: &tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window("main") {
+        #[cfg(any(windows, target_os = "macos"))]
+        tray::restore(&panel);
         let _ = panel.emit("expand-picker", ());
         let _ = panel.unminimize();
         let _ = panel.show();
@@ -164,12 +181,21 @@ pub fn run() {
     tauri::Builder::default()
         // Handle repeat launches before registering the global shortcut.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_picker(app);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || show_picker(&handle));
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             #[cfg(windows)]
             windows::install(app.handle());
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(any(windows, target_os = "macos"))]
+            tray::install(app.handle())?;
+            // Apply the tray and taskbar styles before the first visible frame.
+            if let Some(panel) = app.get_webview_window("main") {
+                panel.show()?;
+            }
             let toggle = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
             let registered = app.global_shortcut().on_shortcut(toggle, |app, _, event| {
                 if event.state() != ShortcutState::Pressed {
@@ -204,6 +230,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             hide_panel,
+            watch_fullscreen,
             set_compact,
             set_appearance,
             copy_sticker,

@@ -5,11 +5,13 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=ApplicationServices");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rerun-if-changed=src/appearance.m");
+        println!("cargo:rerun-if-changed=src/tray.m");
         println!("cargo:rustc-link-lib=framework=QuartzCore");
         cc::Build::new()
             .file("src/insert.m")
             .file("src/restore.m")
             .file("src/appearance.m")
+            .file("src/tray.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("insert");

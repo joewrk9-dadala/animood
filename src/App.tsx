@@ -40,7 +40,7 @@ import { useLibraryList } from "./useLibraryList";
 const panel = isTauri() ? getCurrentWindow() : null;
 const windows = !!panel && navigator.userAgent.includes("Windows");
 document.documentElement.toggleAttribute("data-windows", windows);
-const hideLabel = windows ? "縮到系統匣" : "隱藏面板";
+const hideLabel = windows ? "縮到系統匣" : "縮到選單列";
 const pasteKey = windows ? "Ctrl+V" : "⌘ V";
 const tabs = [
   ["全部", Layers],
@@ -83,6 +83,7 @@ export default function App({
     "picker",
   );
   const [compact, collapse] = useState(false);
+  const [autoHidden, setAutoHidden] = useState(false);
   const [choosingFiles, setChoosingFiles] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -212,8 +213,33 @@ export default function App({
     };
   }, []);
   useEffect(() => {
+    if (!panel) return;
+    let disposed = false;
+    const listener = panel.listen<{ hidden: boolean; compact: boolean }>(
+      "fullscreen-visibility",
+      ({ payload }) => {
+        setAutoHidden(payload.hidden);
+        collapse(payload.compact);
+        if (!payload.hidden) window.dispatchEvent(new Event("activity"));
+      },
+    );
+    listener
+      .then(() => {
+        if (!disposed)
+          return invoke("watch_fullscreen", {
+            enabled: config.autoHideFullscreen,
+          });
+      })
+      .catch(() => notify("無法設定全螢幕偵測"));
+    return () => {
+      disposed = true;
+      void listener.then((stop) => stop()).catch(() => {});
+    };
+  }, [config.autoHideFullscreen]);
+  useEffect(() => {
     if (
       !panel ||
+      autoHidden ||
       !floating ||
       compact ||
       page !== "picker" ||
@@ -223,7 +249,16 @@ export default function App({
     )
       return;
     return watchIdle(window, seconds, () => collapse(true));
-  }, [floating, compact, page, draft, busy, seconds, choosingFiles]);
+  }, [
+    autoHidden,
+    floating,
+    compact,
+    page,
+    draft,
+    busy,
+    seconds,
+    choosingFiles,
+  ]);
   useEffect(() => {
     const input = file.current;
     const cancel = () => setChoosingFiles(false);

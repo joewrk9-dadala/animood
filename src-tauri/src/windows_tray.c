@@ -62,9 +62,18 @@ static void show_menu(HWND window, POINT p) {
     if (command == SHOW_PICKER || command == QUIT_APP) tray_action(command == QUIT_APP);
 }
 
+// Keep the picker out of the taskbar across hide/show and Tao style updates.
+static LONG_PTR tray_style(LONG_PTR style) {
+    return (style & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+}
+
 static LRESULT CALLBACK tray_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp,
                                   UINT_PTR id, DWORD_PTR data) {
     (void)data;
+    if (msg == WM_STYLECHANGING && (int)wp == GWL_EXSTYLE && lp) {
+        STYLESTRUCT *style = (STYLESTRUCT *)lp;
+        style->styleNew = (DWORD)tray_style(style->styleNew);
+    }
     if (msg == tray_message && HIWORD(lp) == 1) {
         switch (LOWORD(lp)) {
             case NIN_SELECT:
@@ -99,5 +108,76 @@ void am_install_tray(HWND window, void (*action)(int)) {
     tray_message = RegisterWindowMessageW(L"Animood.TrayIcon");
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     installed = tray_message && taskbar_created && SetWindowSubclass(window, tray_proc, 2, 0);
-    am_tray_ready(window);
+    if (am_tray_ready(window)) {
+        SetWindowLongPtrW(window, GWL_EXSTYLE, tray_style(GetWindowLongPtrW(window, GWL_EXSTYLE)));
+    }
+}
+
+// The callback runs on the picker thread even while the WebView is hidden.
+static UINT_PTR watch_timer;
+static void (*fullscreen_sample)(int);
+
+static BOOL covers_display(HWND front) {
+    MONITORINFO monitor = {0};
+    monitor.cbSize = sizeof(monitor);
+    RECT client;
+    if (!GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &monitor) ||
+        !GetClientRect(front, &client)) return FALSE;
+    POINT origin = {0};
+    if (!ClientToScreen(front, &origin)) return FALSE;
+    OffsetRect(&client, origin.x, origin.y);
+    RECT screen = monitor.rcMonitor;
+    // Compare the client area with the full monitor, not its work area.
+    // Normal maximized windows still leave space for a caption or taskbar.
+    if (IsZoomed(front) && (GetWindowLongW(front, GWL_STYLE) & WS_CAPTION)) return FALSE;
+    return client.left <= screen.left + 1 && client.top <= screen.top + 1 &&
+           client.right >= screen.right - 1 && client.bottom >= screen.bottom - 1;
+}
+
+static void CALLBACK check_fullscreen(HWND window, UINT msg, UINT_PTR id, DWORD time) {
+    (void)msg; (void)time;
+    if (id != watch_timer) return;
+    HWND front = GetForegroundWindow();
+    if (!front || IsIconic(front)) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(front, &pid);
+    if (!pid || pid == GetCurrentProcessId()) {
+        if (front == window) fullscreen_sample(FALSE);
+        return;
+    }
+    wchar_t name[128] = {0};
+    GetClassNameW(front, name, ARRAYSIZE(name));
+    if (front == GetDesktopWindow() || front == GetShellWindow() ||
+        !wcscmp(name, L"WorkerW") || !wcscmp(name, L"Progman")) {
+        fullscreen_sample(FALSE);
+        return;
+    }
+    if (!wcscmp(name, L"Shell_TrayWnd") || !wcscmp(name, L"Shell_SecondaryTrayWnd") ||
+        !wcscmp(name, L"NotifyIconOverflowWindow")) return;
+
+    // Recognize common game windows even outside exclusive fullscreen.
+    BOOL game = !wcscmp(name, L"UnityWndClass") || !wcscmp(name, L"UnrealWindow") ||
+                !wcscmp(name, L"Valve001") || !wcscmp(name, L"LWJGL");
+    QUERY_USER_NOTIFICATION_STATE state;
+    BOOL exclusive = SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+                     state == QUNS_RUNNING_D3D_FULL_SCREEN;
+    fullscreen_sample(game || exclusive || covers_display(front));
+}
+
+int am_watch_fullscreen(HWND window, int enabled, void (*sample)(int)) {
+    if (watch_timer) KillTimer(window, watch_timer);
+    fullscreen_sample = sample;
+    watch_timer = enabled ? SetTimer(window, (UINT_PTR)&watch_timer, 600, check_fullscreen) : 0;
+    return !enabled || watch_timer != 0;
+}
+
+int am_auto_hide(HWND window, int hidden) {
+    if (hidden) {
+        if (!IsWindowVisible(window) || !IsWindowEnabled(window) || IsIconic(window) ||
+            !am_tray_ready(window)) return FALSE;
+        ShowWindow(window, SW_HIDE);
+    } else {
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    return !!IsWindowVisible(window) != !!hidden;
 }
